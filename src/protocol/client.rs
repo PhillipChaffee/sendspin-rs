@@ -5,6 +5,7 @@ use crate::audio::PlayerReceiver;
 use crate::error::Error;
 use crate::log_sampling::should_log_sample;
 use crate::protocol::activation::admit;
+use crate::protocol::clock_burst::{Burst, Next};
 use crate::protocol::messages::{
     ArtworkFormatRequest, ClientCommand, ClientGoodbye, ClientHello, ClientState, ClientSyncState,
     ClientTime, ControllerCommand, ControllerCommandType, GoodbyeReason, Message,
@@ -904,9 +905,6 @@ impl BinaryFrame {
     }
 }
 
-/// `client/time` messages per burst.
-const TIME_BURST_SIZE: usize = 8;
-
 /// A missing `server/time` reply invalidates the entire burst.
 const TIME_REPLY_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -936,8 +934,8 @@ async fn time_sync(
     };
     loop {
         let burst_start = tokio::time::Instant::now();
-        let mut best: Option<(ServerTime, i64)> = None;
-        for _ in 0..TIME_BURST_SIZE {
+        let mut burst = Burst::new();
+        let best = 'burst: loop {
             let t1 = clock.now_micros();
             let msg = Message::ClientTime(ClientTime {
                 client_transmitted: t1,
@@ -946,34 +944,26 @@ async fn time_sync(
                 log::info!("Clock sync task exiting: {}", e);
                 return;
             }
-            let reply = tokio::time::timeout(TIME_REPLY_TIMEOUT, async {
-                // Skip late replies to earlier messages that timed out.
-                loop {
-                    match replies.recv().await {
-                        Some(reply) if reply.0.client_transmitted == t1 => return Some(reply),
-                        Some(_) => {}
-                        None => return None,
+            // Unrelated replies must not extend this request's deadline.
+            let deadline = tokio::time::Instant::now() + TIME_REPLY_TIMEOUT;
+            loop {
+                let reply = match tokio::time::timeout_at(deadline, replies.recv()).await {
+                    Ok(Some(sample)) => Some((sample.0.client_transmitted, sample)),
+                    Ok(None) => return,
+                    Err(_) => {
+                        log::debug!(
+                            "Clock sync: discarding burst after {TIME_REPLY_TIMEOUT:?} timeout"
+                        );
+                        None
                     }
-                }
-            })
-            .await;
-            match reply {
-                Ok(Some(reply)) => {
-                    let error = reply_max_error(&reply);
-                    if error > 0 && best.as_ref().is_none_or(|b| error < reply_max_error(b)) {
-                        best = Some(reply);
-                    }
-                }
-                Ok(None) => return,
-                Err(_) => {
-                    log::debug!(
-                        "Clock sync: discarding burst after {TIME_REPLY_TIMEOUT:?} timeout"
-                    );
-                    best = None;
-                    break;
+                };
+                match burst.observe(t1, reply, reply_max_error) {
+                    Next::Wait => {}
+                    Next::Send => break,
+                    Next::Finish(sample) => break 'burst sample,
                 }
             }
-        }
+        };
         let interval = {
             let mut sync = clock_sync.lock();
             let accepted = best.is_some_and(|(st, t4)| {
@@ -1608,6 +1598,7 @@ impl Router {
 mod tests {
     use super::*;
     use crate::audio::AppliedControls;
+    use crate::protocol::clock_burst::TIME_BURST_SIZE;
     use crate::sync::raw_clock::Clock;
     use futures_util::{SinkExt, StreamExt};
     use std::sync::atomic::{AtomicI64, Ordering};

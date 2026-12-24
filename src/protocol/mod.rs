@@ -6,6 +6,7 @@ pub(crate) mod activation;
 pub mod client;
 /// Builder for easy construction of the client
 pub mod client_builder;
+mod clock_burst;
 /// Inbound WebSocket acceptor for server-initiated connections
 pub mod listener;
 /// Managed connection lifecycle: multi-server arbitration and auto-goodbye

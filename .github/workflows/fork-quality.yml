@@ -45,7 +45,7 @@ jobs:
       - name: Prepare the Linux runner
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev
+          sudo apt-get install -y libasound2-dev python3-venv
           echo 'pcm.!default { type null }' > "$RUNNER_TEMP/asound.conf"
           echo "ALSA_CONFIG_PATH=$RUNNER_TEMP/asound.conf" >> "$GITHUB_ENV"
           toolchain=$(python3 -c 'import tomllib; print(tomllib.load(open("standards/rust/rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
@@ -59,10 +59,16 @@ jobs:
           python3 -B -m unittest discover -s .github/fork
           actionlint
           gitleaks git --redact --config ../standards/.gitleaks.toml .
-      - name: Check dependencies, spelling, Rust diagnostics and coverage
+      - name: Test two silent players on loopback
         working-directory: sdk
         run: |
           cargo generate-lockfile
+          python3 -m venv "$RUNNER_TEMP/silent"
+          "$RUNNER_TEMP/silent/bin/python" -m pip install uv==0.12.15
+          "$RUNNER_TEMP/silent/bin/uv" run --python 3.13 .github/fork/silent.py group
+      - name: Check dependencies, spelling, Rust diagnostics and coverage
+        working-directory: sdk
+        run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             python3 -Bu .github/fork/check.py ../standards --full
           else

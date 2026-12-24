@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "tla_files": {},
+  "lean_files": {},
+  "contract_asts": {
+    "proofs.rs": "a82710bd01ef0c0ff36d7040bb50252972d3bc86303275875924e10698d1c2f4"
+  },
+  "whitelisted_unsafe_files": []
+}

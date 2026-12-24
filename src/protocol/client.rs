@@ -5,6 +5,7 @@ use crate::audio::PlayerReceiver;
 use crate::error::Error;
 use crate::log_sampling::should_log_sample;
 use crate::protocol::activation::admit;
+use crate::protocol::clock_burst::{Burst, Next};
 use crate::protocol::messages::{
     ArtworkFormatRequest, ClientCommand, ClientGoodbye, ClientHello, ClientState, ClientSyncState,
     ClientTime, ControllerCommand, ControllerCommandType, GoodbyeReason, Message,
@@ -904,12 +905,7 @@ impl BinaryFrame {
     }
 }
 
-/// `client/time` messages per burst.
-const TIME_BURST_SIZE: usize = 8;
-
-/// How long a burst waits for each `server/time` reply before moving on.
-/// Eight timeouts still fit within the 10s the spec allows between burst
-/// starts.
+/// A missing `server/time` reply invalidates the entire burst.
 const TIME_REPLY_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Spacing between burst starts while the clock estimate settles.
@@ -938,8 +934,8 @@ async fn time_sync(
     };
     loop {
         let burst_start = tokio::time::Instant::now();
-        let mut best: Option<(ServerTime, i64)> = None;
-        for _ in 0..TIME_BURST_SIZE {
+        let mut burst = Burst::new();
+        let best = 'burst: loop {
             let t1 = clock.now_micros();
             let msg = Message::ClientTime(ClientTime {
                 client_transmitted: t1,
@@ -948,30 +944,26 @@ async fn time_sync(
                 log::info!("Clock sync task exiting: {}", e);
                 return;
             }
-            let reply = tokio::time::timeout(TIME_REPLY_TIMEOUT, async {
-                // Skip late replies to earlier messages that timed out.
-                loop {
-                    match replies.recv().await {
-                        Some(reply) if reply.0.client_transmitted == t1 => return Some(reply),
-                        Some(_) => {}
-                        None => return None,
+            // Unrelated replies must not extend this request's deadline.
+            let deadline = tokio::time::Instant::now() + TIME_REPLY_TIMEOUT;
+            loop {
+                let reply = match tokio::time::timeout_at(deadline, replies.recv()).await {
+                    Ok(Some(sample)) => Some((sample.0.client_transmitted, sample)),
+                    Ok(None) => return,
+                    Err(_) => {
+                        log::debug!(
+                            "Clock sync: discarding burst after {TIME_REPLY_TIMEOUT:?} timeout"
+                        );
+                        None
                     }
-                }
-            })
-            .await;
-            match reply {
-                Ok(Some(reply)) => {
-                    let error = reply_max_error(&reply);
-                    if error > 0 && best.as_ref().is_none_or(|b| error < reply_max_error(b)) {
-                        best = Some(reply);
-                    }
-                }
-                Ok(None) => return,
-                Err(_) => {
-                    log::debug!("Clock sync: no server/time reply within {TIME_REPLY_TIMEOUT:?}")
+                };
+                match burst.observe(t1, reply, reply_max_error) {
+                    Next::Wait => {}
+                    Next::Send => break,
+                    Next::Finish(sample) => break 'burst sample,
                 }
             }
-        }
+        };
         let interval = {
             let mut sync = clock_sync.lock();
             let accepted = best.is_some_and(|(st, t4)| {
@@ -1606,6 +1598,7 @@ impl Router {
 mod tests {
     use super::*;
     use crate::audio::AppliedControls;
+    use crate::protocol::clock_burst::TIME_BURST_SIZE;
     use crate::sync::raw_clock::Clock;
     use futures_util::{SinkExt, StreamExt};
     use std::sync::atomic::{AtomicI64, Ordering};
@@ -1764,86 +1757,164 @@ mod tests {
         assert_eq!(t4, 3_000);
     }
 
-    #[tokio::test]
-    async fn burst_sync_notifies_only_after_selected_samples_synchronize() {
-        let clock = Arc::new(FakeClock::new(1_000_000));
-        let sync_clock: Arc<dyn Clock> = clock.clone();
-        let clock_sync = Arc::new(Mutex::new(ClockSync::new(sync_clock.clone())));
-        let (tx, mut commands) = unbounded_channel();
-        let (replies, reply_rx) = unbounded_channel();
-        let (synced_tx, mut synced_rx) = oneshot::channel();
-        let sender = WsSender {
-            tx,
-            reporter: None,
-            controls: watch::channel(AppliedControls {
-                volume: 100,
-                muted: false,
-                static_delay_ms: 0,
-            })
-            .1,
-            stream_state: Arc::new(StreamState::default()),
-        };
-        let task = tokio::spawn(time_sync(
-            sender,
-            sync_clock,
-            Arc::clone(&clock_sync),
-            reply_rx,
-            Some(synced_tx),
-        ));
-        tokio::time::timeout(Duration::from_secs(5), async {
-            for index in 0..TIME_BURST_SIZE * 2 {
-                let Some(WriteCommand::Send { msg, ack }) = commands.recv().await else {
-                    panic!("expected client/time");
-                };
-                let Message::ClientTime(time) = *msg else {
-                    panic!("expected client/time");
-                };
-                // `synced` fires once the first accepted burst update lands,
-                // which happens after the count >= 1 startup gate is reached.
-                if index < TIME_BURST_SIZE {
-                    assert!(synced_rx.try_recv().is_err());
-                    assert_eq!(clock_sync.lock().rtt_micros(), None);
-                } else {
-                    if index == TIME_BURST_SIZE {
-                        assert!(!clock_sync.lock().is_synchronized());
-                        synced_rx.try_recv().expect(
-                            "synced must fire after the first accepted burst, \
-                             before full synchronization",
-                        );
-                    }
-                    assert_eq!(clock_sync.lock().rtt_micros(), Some(100));
-                }
-                let rtt = if index % TIME_BURST_SIZE == 0 {
-                    100
-                } else {
-                    200
-                };
-                let t1 = time.client_transmitted;
-                clock.0.store(t1 + 1_000, Ordering::Relaxed);
-                ack.send(Ok(())).unwrap();
-                replies
-                    .send((
-                        ServerTime {
-                            client_transmitted: t1,
-                            server_received: t1 + rtt / 2,
-                            server_transmitted: t1 + rtt / 2,
-                        },
-                        t1 + rtt,
-                    ))
-                    .unwrap();
+    struct ClockPeer {
+        clock: Arc<FakeClock>,
+        sync: Arc<Mutex<ClockSync>>,
+        commands: UnboundedReceiver<WriteCommand>,
+        replies: UnboundedSender<(ServerTime, i64)>,
+        ready: oneshot::Receiver<()>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl ClockPeer {
+        fn start() -> Self {
+            let clock = Arc::new(FakeClock::new(1_000_000));
+            let sync_clock: Arc<dyn Clock> = clock.clone();
+            let clock_sync = Arc::new(Mutex::new(ClockSync::new(sync_clock.clone())));
+            let (tx, commands) = unbounded_channel();
+            let (replies, reply_rx) = unbounded_channel();
+            let (synced_tx, ready) = oneshot::channel();
+            let sender = WsSender {
+                tx,
+                reporter: None,
+                controls: watch::channel(AppliedControls {
+                    volume: 100,
+                    muted: false,
+                    static_delay_ms: 0,
+                })
+                .1,
+                stream_state: Arc::new(StreamState::default()),
+            };
+            let task = tokio::spawn(time_sync(
+                sender,
+                sync_clock,
+                Arc::clone(&clock_sync),
+                reply_rx,
+                Some(synced_tx),
+            ));
+            Self {
+                clock,
+                sync: clock_sync,
+                commands,
+                replies,
+                ready,
+                task,
             }
-            let Some(WriteCommand::Send { msg, .. }) = commands.recv().await else {
-                panic!("expected the next client/time burst");
+        }
+
+        async fn request(&mut self) -> Result<i64, &'static str> {
+            let command = tokio::time::timeout(Duration::from_secs(10), self.commands.recv())
+                .await
+                .map_err(|_| "missed clock request deadline")?;
+            let Some(WriteCommand::Send { msg, ack }) = command else {
+                return Err("clock sender stopped");
             };
-            let Message::ClientTime(_) = *msg else {
-                panic!("expected client/time");
+            let Message::ClientTime(time) = *msg else {
+                return Err("expected client/time");
             };
-        })
-        .await
-        .unwrap();
-        assert!(clock_sync.lock().is_synchronized());
-        assert_eq!(clock_sync.lock().rtt_micros(), Some(100));
-        task.abort();
-        let _ = task.await;
+            self.clock.0.fetch_add(1_000, Ordering::Relaxed);
+            ack.send(Ok(()))
+                .map_err(|_| "writer acknowledgement dropped")?;
+            Ok(time.client_transmitted)
+        }
+
+        fn answer(&self, sent: i64, rtt: i64) -> Result<(), &'static str> {
+            let reply = ServerTime {
+                client_transmitted: sent,
+                server_received: sent + rtt / 2,
+                server_transmitted: sent + rtt / 2,
+            };
+            self.replies
+                .send((reply, sent + rtt))
+                .map_err(|_| "clock receiver stopped")
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn burst_sync_notifies_only_after_selected_samples_synchronize(
+    ) -> Result<(), &'static str> {
+        let mut peer = ClockPeer::start();
+        for rtt in [0, 200, -20, 100, 100, 400, 300, 200] {
+            let sent = peer.request().await?;
+            assert!(peer.ready.try_recv().is_err());
+            assert_eq!(peer.sync.lock().rtt_micros(), None);
+            peer.answer(sent, rtt)?;
+        }
+        for index in 0..TIME_BURST_SIZE {
+            let sent = peer.request().await?;
+            if index == 0 {
+                assert!(peer.ready.try_recv().is_ok());
+            }
+            assert!(!peer.sync.lock().is_synchronized());
+            assert_eq!(peer.sync.lock().rtt_micros(), Some(100));
+            peer.answer(sent, 200)?;
+        }
+        peer.request().await?;
+        assert!(peer.sync.lock().is_synchronized());
+        assert_eq!(peer.sync.lock().rtt_micros(), Some(200));
+        peer.task.abort();
+        Ok(())
+    }
+
+    async fn check_timeout(drop_at: usize, warm: bool) -> Result<(), &'static str> {
+        let mut peer = ClockPeer::start();
+        if warm {
+            for _ in 0..2 * TIME_BURST_SIZE {
+                let sent = peer.request().await?;
+                peer.answer(sent, 100)?;
+            }
+        }
+        let start = tokio::time::Instant::now();
+        for _ in 1..drop_at {
+            let sent = peer.request().await?;
+            peer.answer(sent, 300)?;
+        }
+        let lost = peer.request().await?;
+        assert_eq!(peer.ready.try_recv().is_ok(), warm);
+        for slot in 0..TIME_BURST_SIZE {
+            let sent = peer.request().await?;
+            if slot == 0 {
+                assert!((TIME_REPLY_TIMEOUT..=Duration::from_secs(10)).contains(&start.elapsed()));
+                peer.answer(lost, 2)?;
+            }
+            assert_eq!(
+                peer.sync.lock().rtt_micros(),
+                warm.then_some(100),
+                "partial burst updated the filter after losing reply {drop_at}"
+            );
+            assert_eq!(peer.sync.lock().is_synchronized(), warm);
+            assert!(peer.ready.try_recv().is_err());
+            peer.answer(sent, 500)?;
+        }
+        peer.request().await?;
+        assert_eq!(peer.sync.lock().rtt_micros(), Some(500));
+        assert_eq!(peer.ready.try_recv().is_ok(), !warm);
+        peer.task.abort();
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn burst_sync_discards_timeouts_and_late_replies() -> Result<(), &'static str> {
+        for slot in 1..=TIME_BURST_SIZE {
+            check_timeout(slot, false).await?;
+        }
+        check_timeout(3, true).await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn burst_sync_ignores_nonpositive_errors_and_disconnects() -> Result<(), &'static str> {
+        let mut peer = ClockPeer::start();
+        for _ in 0..TIME_BURST_SIZE {
+            let sent = peer.request().await?;
+            peer.answer(sent, 0)?;
+        }
+        let sent = peer.request().await?;
+        peer.answer(sent, 100)?;
+        peer.request().await?;
+        drop(peer.replies);
+        peer.task.await.map_err(|_| "clock task failed")?;
+        assert_eq!(peer.sync.lock().rtt_micros(), None);
+        assert!(peer.ready.await.is_err());
+        Ok(())
     }
 }

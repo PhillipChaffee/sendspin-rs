@@ -52,6 +52,55 @@ The comparison includes uncommitted changes. The base must be an ancestor of the
 candidate. Review dependency findings, coverage totals and failing file locations
 in the job log. Fix missing tools or broken reports before interpreting results.
 
+## Silent player regressions
+
+Run from the selected SDK checkout with Git, the Rust toolchain above and
+uv 0.12.15. Linux builds also need the ALSA development headers. The first
+run downloads build dependencies and Python 3.13 if needed. The runner builds
+the [memory output](../../examples/silent_player.rs) from this checkout,
+checks Cargo's artifact path and creates an ignored lockfile if missing.
+It uses the existing lockfile on later runs.
+
+Run the portable group suite locally or in the fork quality job.
+
+```sh
+uv run --python 3.13 .github/fork/silent.py group
+```
+
+Two child processes connect to a temporary aiosendspin 14.0.0 server on
+loopback. Only the bundled test data is decoded. There is no discovery,
+physical output or live server. This exercises legacy compatibility and
+guest approval. Strict negotiation and authenticated pairing need separate
+verification. The suite compares samples and timestamps, exercises individual
+and group controls, leave and rejoin, a late join, 44.1 to 48 kHz conversion,
+process restart with the same identity, and guest revocation.
+
+Run the queue regression separately while
+[#3](https://github.com/PhillipChaffee/sendspin-rs/issues/3) is open.
+
+```sh
+uv run --python 3.13 .github/fork/silent.py cutoff
+```
+
+This test must fail if the first 9,600 pending frames are lost when replacing
+the next 19,200 with zeros. The current full clear loses all 9,600. When the
+SDK exposes a partial clear, update the memory output to apply that cutoff and
+enable this command in CI. A passing group run says nothing about this case.
+
+Both commands require an explicit suite. Missing tools, a failed build,
+disabled assertions, an unexpected child exit, failed checks or exceeding
+the 25-second scenario budget return a nonzero status. Replay with the same
+command at the recorded revision. Report the revision, local edits, tool
+versions, suite, elapsed time and failing observation. Redact machine paths,
+identifiers and any private state. Matching scheduled samples cannot measure
+physical synchronization.
+
+Keep ordinary regressions with each SDK fix. Generated cases (#20), bounded
+proofs (#21) and schedule exploration (#22) are planned separately. Record
+their versions, seeds or bounds, runtime and replay commands as they land.
+Keep proofs and schedule exploration opt-in. A missing or incomplete suite
+provides no verification result.
+
 ## Contribute upstream
 
 Start each SDK topic from a clean `upstream/main` in its own linked worktree.

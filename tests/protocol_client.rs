@@ -1,3 +1,5 @@
+//! Protocol client behavior against a loopback server.
+
 mod common;
 
 use common::TestServer;
@@ -1892,6 +1894,46 @@ async fn test_client_waits_for_activation_and_clock_sync() {
         .await
         .unwrap();
     server.await.unwrap();
+}
+
+#[tokio::test]
+async fn burst_sync_waits_for_recovery() -> Result<(), Box<dyn std::error::Error>> {
+    let (url, server) = accept_one().await;
+    let peer = async {
+        let mut server = server.await?;
+        server.activate(vec!["player@v1".into()]).await;
+        let mut requests = 0;
+        loop {
+            match server.recv().await {
+                Some(Message::ClientTime(time)) => {
+                    requests += 1;
+                    if requests != 8 {
+                        server.answer_time(&time).await;
+                    }
+                }
+                Some(Message::ClientState(state)) => {
+                    assert!(
+                        requests >= 16,
+                        "initial state after only {requests} requests"
+                    );
+                    assert_eq!(state.state, Some(ClientSyncState::Synchronized));
+                    return Ok::<_, Box<dyn std::error::Error>>(server);
+                }
+                _ => return Err("expected client/time or client/state".into()),
+            }
+        }
+    };
+    let builder = ProtocolClientBuilder::builder()
+        .persistence(Arc::new(MemoryStore::new()))
+        .unpaired_access(true)
+        .name("Clock recovery".into())
+        .player_v1_support(player_support())
+        .build();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::try_join!(peer, async { Ok(builder.connect(&url).await?) })
+    })
+    .await??;
+    Ok(())
 }
 
 #[tokio::test]

@@ -1,0 +1,71 @@
+name: Fork quality
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-quality-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    if: github.repository == 'PhillipChaffee/sendspin-rs'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      CARGO_TERM_COLOR: never
+    steps:
+      - name: Check out candidate and its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: sdk
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out comparison revision
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BASE }}
+          path: base
+          persist-credentials: false
+      - name: Check out pinned Rust policy and tool installer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: PhillipChaffee/full-lint
+          ref: 8b2d924b2381f85a6477b34df284528cc8d1b5c3
+          path: standards
+          persist-credentials: false
+      - name: Prepare the Linux runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev
+          echo 'pcm.!default { type null }' > "$RUNNER_TEMP/asound.conf"
+          echo "ALSA_CONFIG_PATH=$RUNNER_TEMP/asound.conf" >> "$GITHUB_ENV"
+          toolchain=$(python3 -c 'import tomllib; print(tomllib.load(open("standards/rust/rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          rustup toolchain install "$toolchain" --profile minimal --component clippy,llvm-tools-preview
+          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+          standards/tools/install.sh "$RUNNER_TEMP/tools" cargo-llvm-cov cargo-deny cargo-shear typos gitleaks actionlint
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Test the checks and scan workflows and secrets
+        working-directory: sdk
+        run: |
+          python3 -B -m unittest discover -s .github/fork
+          actionlint
+          gitleaks git --redact --config ../standards/.gitleaks.toml .
+      - name: Check dependencies, spelling, Rust diagnostics and coverage
+        working-directory: sdk
+        run: |
+          cargo generate-lockfile
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            python3 -Bu .github/fork/check.py ../standards --full
+          else
+            (cd ../base && cargo generate-lockfile)
+            python3 -Bu .github/fork/check.py ../standards --base ../base
+          fi

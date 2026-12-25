@@ -61,7 +61,7 @@ Five ways these guards could be weaker than they look. Each is pinned by a test 
 - Consumes: nothing.
 - Produces: a clean working tree for the tasks that follow.
 
-- [ ] **Step 1: Confirm the starting point**
+- [x] **Step 1: Confirm the starting point**
 
 ```bash
 git -C /home/user/sendspin-rs rev-parse --short HEAD && git -C /home/user/sendspin-rs branch --show-current && git -C /home/user/sendspin-rs status --short
@@ -69,7 +69,9 @@ git -C /home/user/sendspin-rs rev-parse --short HEAD && git -C /home/user/sendsp
 
 Expected: `d9207fe`, then `phillip/wonderful-lovelace-5dsotd`, then only the `docs/superpowers/` directory as untracked.
 
-- [ ] **Step 2: Commit**
+Done. Both documents were committed as `0e1d402` and pushed when the plan was written, so the tasks below start from a clean tree at that commit.
+
+- [x] **Step 2: Commit**
 
 ```bash
 git add docs/superpowers

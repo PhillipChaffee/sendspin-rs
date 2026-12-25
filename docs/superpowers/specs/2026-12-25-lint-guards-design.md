@@ -1,6 +1,6 @@
 # Lint guards design
 
-Date 2026-12-25. Fork commit `d9207fe`. Status awaiting approval.
+Date 2026-12-25. Fork commit `d9207fe`. Status built, and corrected after a review of the finished branch.
 
 ## Why
 
@@ -16,17 +16,24 @@ including Loom for the concurrent code.
 
 ## The risky spots
 
-Shipped code has 38 of them. Test code has none that matter here.
+Shipped code has 74 of them. Test code has none that matter here.
+
+The first version of this table listed 26 conversions in seven files and
+missed three places: `audio/synced_player.rs`, `audio/diagnostics.rs` and
+`opus.rs:36`. An independent review of the finished branch found them. The
+table is now the measured one, and "What the review added" below says what
+was done about the extra lines.
 
 | Kind | Count | Where |
 | --- | --- | --- |
-| Number conversions the lints flag | 26 | `audio/decode/opus.rs`, `audio/decode/pcm.rs`, `audio/gain.rs`, `audio/sync_correction.rs`, `audio/types.rs`, `sync/clock.rs`, `sync/raw_clock.rs` |
+| Number conversions the lints flag | 62 lines | 27 in `audio/decode/opus.rs`, `audio/decode/pcm.rs`, `audio/gain.rs`, `audio/sync_correction.rs`, `audio/types.rs`, `sync/clock.rs` and `sync/raw_clock.rs`. 33 in `audio/synced_player.rs`. 2 in `audio/diagnostics.rs` |
 | `expect` calls | 10 | `protocol/client_builder.rs`, `protocol/listener.rs`, `protocol/manager.rs`, `protocol/noise.rs`, `roles.rs` |
 | `unsafe` blocks | 2 | `sync/raw_clock.rs` |
 
 ## What the existing tests already catch
 
-Measured, not assumed. Three checks ran against the existing test suite.
+Measured, not assumed. Three checks ran against the existing test suite,
+over the 38 spots of the first inventory.
 
 | Check | Result |
 | --- | --- |
@@ -38,6 +45,25 @@ Of the 23 missed mutants, 14 are real gaps and 9 cannot change behaviour
 (listed under Accepted gaps). The clock filter in `sync/clock.rs` needs
 nothing new. All of its mutants and both of its rounding faults were caught,
 bar one in the wrapper around it.
+
+## What the review added
+
+The 35 conversion lines the first inventory missed, measured afterwards.
+
+| Lines | What they compute | State |
+| --- | --- | --- |
+| `synced_player.rs` 204, 206, 323, 375, 376 | Where in the queue playback resumes and how the cursor advances | Guarded already. Existing tests catch all 20 mutants on these lines |
+| `synced_player.rs` 1761, 1860, 1864, 1925, 1953, 1956, 1976, 1980, 2130 | Timing inside the audio callback: the output delay, the start offset, the sync error and the handoff to the next stream | Not guarded. See Accepted gaps |
+| `synced_player.rs` 410, 425, 1763, 1929, 2005 to 2097, 2274 and `diagnostics.rs` 178, 188 (19 lines) | Numbers printed in log lines | Not guarded. They cannot change what plays |
+| `synced_player.rs` 1472 | The channel count handed to the audio device, widened without loss | Not guarded. The safe rewrite is checked by the compiler |
+| `synced_player.rs` 1624 | The static delay getter | Not guarded. The stored value is clamped to 5,000 ms, so the conversion cannot truncate |
+| `opus.rs:36` | The sample rate handed to the Opus decoder | Runs in existing tests. It wraps only above 2^31 Hz |
+
+The same review found two rewrites the guards let through, a wrapping
+conversion of a full-scale Opus sample and a zero time budget in
+`plan_within`. Each now has a test that was seen to fail on the fault. It
+also showed that the proof runner accepted a run against a replaced SDK type.
+The `spec.lock` digest now covers the whole proof source bar comments.
 
 ## Goals
 
@@ -61,12 +87,12 @@ bar one in the wrapper around it.
 | Code | Gap | Guard |
 | --- | --- | --- |
 | `CorrectionPlanner::plan` | Interval rounding, the speed cap value and the exact reanchor threshold are untested | Exact-value tests in `tests/sync_correction.rs` |
-| `plan_within`, `max_soft_correction_us`, `SyncErrorFilter` | The deadline term, truncation of the soft cap and rounding of recorded corrections are untested. All three are crate-private | Exact-value tests in `src/audio/sync_correction/guards.rs` |
+| `plan_within`, `max_soft_correction_us`, `SyncErrorFilter` | The deadline term, a zero time budget, truncation of the soft cap and rounding of recorded corrections are untested. All three are crate-private | Exact-value tests in `src/audio/sync_correction/guards.rs` |
 | `Clock::micros_to_instant`, `Clock::instant_to_micros`, `ClockSync::server_to_local_instant` | Direction and size of the bridge are untested, and one branch never runs | Tests in `tests/raw_clock.rs` that bracket each result between two `Instant` readings |
 | `AudioFormat::duration_us` | The round-to-nearest term is untested | A sweep against wide integer arithmetic in `tests/audio_format.rs` |
-| `OpusDecoder::decode` | Scale, sign and rounding of the float to integer step are untested. The only test decodes silence | A sample-by-sample comparison with an independent conversion in `tests/opus_decoder.rs` |
+| `OpusDecoder::decode` | Scale, sign, rounding and clipping of the float to integer step are untested. The only test decodes silence | A sample-by-sample comparison with an independent conversion in `tests/opus_decoder.rs`, for a quiet tone and for a full-scale one that clips |
 | 24-bit sample conversion | No gap in the mutants, but the lint fix will rewrite the sign extension | A test over all 16,777,216 values in `src/audio/decode/pcm/guards.rs` |
-| Overflow, the speed limit, the reanchor threshold, the gain ramp | Tests can only sample these | Four Kani proofs in `crates/sendspin-proofs/` |
+| Overflow in `duration_us`, the speed limit of `plan`, the reanchor threshold, the gain ramp | Tests can only sample these | Four Kani proofs in `crates/sendspin-proofs/` |
 
 Randomised tests turned out to be unnecessary for this step. Where the input
 space is small enough the tests cover all of it, and where it is not Kani
@@ -113,6 +139,14 @@ scratch copy.
   ordinary build has no unused dependency.
 - `cargo package` leaves the crate out of the published library.
 
+One cost is accepted. A project that is itself a workspace and keeps this
+repository inside its own tree as a path dependency now gets Cargo's
+`multiple workspace roots` error, and has to add the path to its workspace's
+`exclude` list. Depending on the library from a registry, from git or from a
+path outside the consumer's tree is unaffected. The fork is going to hold the
+library and a command-line program in one workspace, so the root was going to
+become a workspace anyway.
+
 ### The fork-only folder is gone
 
 `.github/fork/` and its workflow held a check that ran full-lint from outside
@@ -133,6 +167,8 @@ that cannot be made to fail is not committed.
 
 | Spot | Why it stays unguarded |
 | --- | --- |
+| Nine timing lines in the audio callback, `synced_player.rs` 1761 to 2130 | The callback is a closure built with the audio device, and no test can run it without one. Three planted sign flips there pass the whole suite. A guard needs the arithmetic moved into plain functions first, which is an edit to shipped code. **Step 2 must do that move and add tests for the new functions before it rewrites these lines.** Until then they are the one place where a lint fix could change what plays without a test failing |
+| 19 log-only conversions, the channel count at `synced_player.rs:1472` and the static delay getter at 1624 | See "What the review added" |
 | `manager.rs:462` | Runs only when a server disconnects in the same instant another finishes its handshake. A test cannot force that ordering. The lint fix there is three lines and gets reviewed by eye |
 | `raw_clock.rs:134` and both `unsafe` blocks | The fallback runs only if the kernel rejects the raw monotonic clock. The full-lint rules forbid `unsafe`, so step 2 decides whether these blocks survive at all. Miri waits for that decision |
 | The other nine `expect` calls | Their success paths already run in existing tests. Their failure paths are states the surrounding code rules out |
@@ -154,6 +190,10 @@ These are not fixed here. Each wants its own issue.
 3. **One existing test is timing-sensitive.**
    `test_stalled_handshake_is_reaped_and_frees_slot` failed once while the
    machine was busy with the mutation run.
+4. **The lifetime callback count is not reliably tested.** Deleting the
+   field that `CallbackStats::reset_for_playback_reset` keeps
+   (`synced_player.rs:1194`) was caught in one mutation run and missed in the
+   next. The count is used only in log lines.
 
 ## Open decisions
 

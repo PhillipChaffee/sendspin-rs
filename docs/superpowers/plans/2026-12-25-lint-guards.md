@@ -18,7 +18,7 @@
 - New lines are written to pass full-lint, which step 2 turns on for the whole tree. In practice that means no `unwrap`, `expect` or `panic!`, no `as` casts, a `//!` line at the top of each new test file, and comments that end in a full stop. This code passed the old fork check with zero findings before that check was removed.
 - The library gains no dependency. The root `Cargo.toml` changes only in Task 7, by a `[workspace]` table that lists the proof crate.
 - Search with `rg`, not `grep` or `find`.
-- Work on branch `phillip/wonderful-lovelace-5dsotd`. Do not open a pull request.
+- Work on branch `phillip/wonderful-lovelace-5dsotd`. Open a pull request only when the owner asks for one.
 - Commit as the repository owner, with no agent attribution and no trailers. This machine's git identity is not the owner's, so every commit step copies the identity from the fork's own history with `git -c user.name=... -c user.email=...` as written in the step.
 - Everything below was run in a scratch copy of commit `d9207fe`. Line numbers refer to that commit, and no commit since has touched `src/`. If a command's output differs from the expected output, stop and report rather than adjust the test.
 
@@ -69,7 +69,7 @@ Done when the plan was written.
 
 Done in the commit `ci: remove the fork-only quality check`. It deleted `.github/fork/` and `.github/workflows/fork-quality.yml`. The repository's own workflows for formatting, Clippy, documentation and tests remain.
 
-- [ ] **Step 3: Confirm the starting point**
+- [x] **Step 3: Confirm the starting point**
 
 ```bash
 git branch --show-current && git status --short && ls .github
@@ -88,13 +88,13 @@ Expected: `phillip/wonderful-lovelace-5dsotd`, no status lines, then `workflows`
 - Consumes: `sendspin::audio::CorrectionPlanner::new() -> CorrectionPlanner`, `CorrectionPlanner::plan(&self, error_us: i64, sample_rate: u32, currently_correcting: bool) -> CorrectionSchedule`, and the public fields `insert_every_n_frames: u32`, `drop_every_n_frames: u32`, `reanchor: bool`.
 - Produces: tests `plan_rounds_the_interval_to_the_nearest_frame`, `plan_caps_the_rate_at_the_speed_limit`, `plan_reanchors_from_exactly_the_soft_limit`.
 
-- [ ] **Step 1: Add the file description as the first line of `tests/sync_correction.rs`, followed by a blank line**
+- [x] **Step 1: Add the file description as the first line of `tests/sync_correction.rs`, followed by a blank line**
 
 ```rust
 //! Correction schedules the planner gives for a sync error.
 ```
 
-- [ ] **Step 2: Append the three tests to the end of `tests/sync_correction.rs`**
+- [x] **Step 2: Append the three tests to the end of `tests/sync_correction.rs`**
 
 ```rust
 #[test]
@@ -143,18 +143,18 @@ fn plan_reanchors_from_exactly_the_soft_limit() {
 }
 ```
 
-- [ ] **Step 3: Run the tests and see them pass**
+- [x] **Step 3: Run the tests and see them pass**
 
 Run: `cargo test --all-features --test sync_correction`
 Expected: `test result: ok. 7 passed; 0 failed`
 
-- [ ] **Step 4: Stage the file**
+- [x] **Step 4: Stage the file**
 
 ```bash
 git add tests/sync_correction.rs
 ```
 
-- [ ] **Step 5: Plant each fault and see the guard fail**
+- [x] **Step 5: Plant each fault and see the guard fail**
 
 Make one change at a time. After each run, restore the file before the next change.
 
@@ -171,7 +171,7 @@ git restore src/audio/sync_correction.rs && git diff --stat
 
 Expected after the last restore: `git diff --stat` prints nothing.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -1 --format=%ae d9207fe)" commit -m "test(audio): pin planner rounding, speed cap and reanchor threshold"
@@ -189,7 +189,7 @@ git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -
 - Consumes: `CorrectionPlanner::plan_within(&self, error_us: i64, sample_rate: u32, currently_correcting: bool, remaining: Duration) -> CorrectionSchedule`, `CorrectionPlanner::max_soft_correction_us(&self, time: Duration) -> i64`, `SyncErrorFilter::new() -> Self`, `SyncErrorFilter::record_corrections(&mut self, frames: i64, sample_rate: u32)`, `SyncErrorFilter::update(&mut self, now: Instant, raw_error_us: i64) -> i64`. All are `pub(crate)` or on a `pub(crate)` type.
 - Produces: module `audio::sync_correction::guards` with tests `deadline_sets_the_rate_when_time_is_short`, `target_sets_the_rate_when_time_is_long`, `soft_cap_truncates_toward_zero`, `recorded_corrections_round_to_the_nearest_microsecond`.
 
-- [ ] **Step 1: Add the hook to `src/audio/sync_correction.rs`**
+- [x] **Step 1: Add the hook to `src/audio/sync_correction.rs`**
 
 Insert these lines, followed by a blank line, directly above the existing `#[cfg(test)]` that precedes `mod tests {` near the end of the file.
 
@@ -202,7 +202,7 @@ mod guards;
 
 The `#[path]` line is needed. Task 7's crate loads this file by path, and without it `cargo fmt` looks for `guards.rs` in the wrong directory and fails.
 
-- [ ] **Step 2: Create `src/audio/sync_correction/guards.rs`**
+- [x] **Step 2: Create `src/audio/sync_correction/guards.rs`**
 
 ```rust
 //! Guards for the crate-private parts of sync correction.
@@ -226,6 +226,18 @@ fn target_sets_the_rate_when_time_is_long() {
     let planner = CorrectionPlanner::new();
     let schedule = planner.plan_within(2_500, 48_000, false, Duration::from_secs(8));
     assert_eq!(schedule.drop_every_n_frames, 800);
+}
+
+#[test]
+fn speed_limit_sets_the_rate_when_no_time_is_left() {
+    let planner = CorrectionPlanner::new();
+    // The deadline rate is unbounded with no time left, so the 0.45% cap decides: 1 / 0.0045.
+    let schedule = planner.plan_within(2_500, 48_000, false, Duration::ZERO);
+    assert!(!schedule.reanchor);
+    assert_eq!(schedule.drop_every_n_frames, 222);
+    let schedule = planner.plan_within(-2_500, 48_000, false, Duration::ZERO);
+    assert!(!schedule.reanchor);
+    assert_eq!(schedule.insert_every_n_frames, 222);
 }
 
 #[test]
@@ -262,18 +274,18 @@ fn recorded_corrections_round_to_the_nearest_microsecond() {
 }
 ```
 
-- [ ] **Step 3: Run the tests and see them pass**
+- [x] **Step 3: Run the tests and see them pass**
 
 Run: `cargo test --all-features --lib sync_correction::guards`
 Expected: `test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 309 filtered out`
 
-- [ ] **Step 4: Stage the files**
+- [x] **Step 4: Stage the files**
 
 ```bash
 git add src/audio/sync_correction.rs src/audio/sync_correction/guards.rs
 ```
 
-- [ ] **Step 5: Plant each fault and see the guard fail**
+- [x] **Step 5: Plant each fault and see the guard fail**
 
 Make one change at a time. After each run, restore the file before the next change.
 
@@ -282,6 +294,7 @@ Make one change at a time. After each run, restore the file before the next chan
 | `src/audio/sync_correction.rs:125`: replace `abs_error - SOFT_CORRECTION_TARGET_US` with `abs_error + SOFT_CORRECTION_TARGET_US` | `cargo test --all-features --lib sync_correction::guards` | `deadline_sets_the_rate_when_time_is_short` |
 | `src/audio/sync_correction.rs:256`: replace `self.corrected_us.round() as i64` with `self.corrected_us as i64` | `cargo test --all-features --lib sync_correction::guards` | `recorded_corrections_round_to_the_nearest_microsecond` |
 | `src/audio/sync_correction.rs:66`: replace `* 1_000_000.0) as i64` with `* 1_000_000.0).round() as i64` | `cargo test --all-features --lib sync_correction::guards` | `soft_cap_truncates_toward_zero` |
+| `src/audio/sync_correction.rs:126`: replace `if excess_us > 0 {` with `if excess_us > 0 && !remaining.is_zero() {` | `cargo test --all-features --lib sync_correction::guards` | `speed_limit_sets_the_rate_when_no_time_is_left` |
 
 Restore after each change.
 
@@ -291,7 +304,7 @@ git restore src/audio/sync_correction.rs && git diff --stat
 
 Expected after the last restore: `git diff --stat` prints nothing.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -1 --format=%ae d9207fe)" commit -m "test(audio): pin the deadline rate, soft cap and correction rounding"
@@ -308,19 +321,15 @@ git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -
 - Consumes: the `MockClock` already defined in `tests/raw_clock.rs` with `MockClock::new(initial: i64)` and `set(&self, micros: i64)`, the trait methods `Clock::micros_to_instant(&self, micros: i64) -> Option<Instant>` and `Clock::instant_to_micros(&self, instant: Instant) -> i64`, and `ClockSync::new(clock: Arc<dyn Clock>)`, `ClockSync::update(&mut self, t1: i64, t2: i64, t3: i64, t4: i64) -> bool`, `server_to_client_micros(&self, server_micros: i64) -> Option<i64>`, `server_to_local_instant(&self, server_micros: i64) -> Option<Instant>`, `server_to_local_instant_with_latency(&self, server_micros: i64, output_latency_micros: u64) -> Option<Instant>`.
 - Produces: tests `micros_to_instant_moves_by_the_requested_distance`, `instant_to_micros_counts_a_future_instant_forward`, `instant_to_micros_counts_a_past_instant_backward`, `synchronized_clock_maps_server_time_to_an_instant`.
 
-- [ ] **Step 1: Add the file description as the first line of `tests/raw_clock.rs`, followed by a blank line**
+- [x] **Step 1: Add the file description as the first line of `tests/raw_clock.rs`, followed by a blank line**
 
 ```rust
 //! The clock trait, its bridge to `Instant` and clock sync over a mock clock.
 ```
 
-- [ ] **Step 2: Append the helper and the four tests to the end of `tests/raw_clock.rs`**
+- [x] **Step 2: Append the helper and the four tests to the end of `tests/raw_clock.rs`**
 
 ```rust
-// ---------------------------------------------------------------------------
-// Bridge direction and size, bracketed by two `Instant` readings
-// ---------------------------------------------------------------------------
-
 /// Whole microseconds in `duration`, as the clock counts them.
 fn micros(duration: Duration) -> i64 {
     i64::try_from(duration.as_micros()).unwrap_or(i64::MAX)
@@ -351,7 +360,7 @@ fn instant_to_micros_counts_a_future_instant_forward() {
     let elapsed = before.elapsed();
 
     assert!(got <= 1_000_000 + micros(ahead));
-    assert!(got >= 1_000_000 + micros(ahead.saturating_sub(elapsed)));
+    assert!(got >= 1_000_000 + micros(ahead) - micros(elapsed) - 1);
 }
 
 #[test]
@@ -365,7 +374,7 @@ fn instant_to_micros_counts_a_past_instant_backward() {
     let elapsed = before.elapsed();
 
     assert!(got.is_some_and(|micros_now| micros_now <= 1_000_000 - micros(behind)));
-    assert!(got.is_some_and(|micros_now| micros_now >= 1_000_000 - micros(behind + elapsed) - 1));
+    assert!(got.is_some_and(|micros_now| micros_now >= 1_000_000 - micros(behind + elapsed)));
 }
 
 #[test]
@@ -391,18 +400,18 @@ fn synchronized_clock_maps_server_time_to_an_instant() {
 }
 ```
 
-- [ ] **Step 3: Run the tests and see them pass**
+- [x] **Step 3: Run the tests and see them pass**
 
 Run: `cargo test --all-features --test raw_clock`
 Expected: `test result: ok. 16 passed; 0 failed`
 
-- [ ] **Step 4: Stage the file**
+- [x] **Step 4: Stage the file**
 
 ```bash
 git add tests/raw_clock.rs
 ```
 
-- [ ] **Step 5: Plant each fault and see the guard fail**
+- [x] **Step 5: Plant each fault and see the guard fail**
 
 Make one change at a time. After each run, restore the file before the next change.
 
@@ -422,7 +431,7 @@ git restore src/sync/raw_clock.rs src/sync/clock.rs && git diff --stat
 
 Expected after the last restore: `git diff --stat` prints nothing.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -1 --format=%ae d9207fe)" commit -m "test(sync): pin the direction and size of the clock bridge"
@@ -439,7 +448,7 @@ git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -
 - Consumes: `sendspin::audio::AudioFormat` with public fields `codec: Codec`, `sample_rate: u32`, `channels: u8`, `bit_depth: u8`, `codec_header: Option<Vec<u8>>`, and `AudioFormat::duration_us(&self, num_samples: usize) -> i64`.
 - Produces: tests `duration_rounds_to_the_nearest_microsecond`, `duration_matches_wide_arithmetic_for_every_short_buffer`, `duration_matches_wide_arithmetic_near_powers_of_two`.
 
-- [ ] **Step 1: Create `tests/audio_format.rs`**
+- [x] **Step 1: Create `tests/audio_format.rs`**
 
 ```rust
 //! Frame-count to duration conversion, checked against wide integer arithmetic.
@@ -500,6 +509,8 @@ fn duration_matches_wide_arithmetic_for_every_short_buffer() {
     }
 }
 
+// Frame counts up to 2^40 need a 64-bit `usize`.
+#[cfg(target_pointer_width = "64")]
 #[test]
 fn duration_matches_wide_arithmetic_near_powers_of_two() {
     for sample_rate in RATES {
@@ -516,18 +527,18 @@ fn duration_matches_wide_arithmetic_near_powers_of_two() {
 }
 ```
 
-- [ ] **Step 2: Run the tests and see them pass**
+- [x] **Step 2: Run the tests and see them pass**
 
 Run: `cargo test --all-features --test audio_format`
 Expected: `test result: ok. 3 passed; 0 failed`
 
-- [ ] **Step 3: Stage the file**
+- [x] **Step 3: Stage the file**
 
 ```bash
 git add tests/audio_format.rs
 ```
 
-- [ ] **Step 4: Plant each fault and see the guard fail**
+- [x] **Step 4: Plant each fault and see the guard fail**
 
 Make one change at a time. After each run, restore the file before the next change.
 
@@ -544,7 +555,7 @@ git restore src/audio/types.rs && git diff --stat
 
 Expected after the last restore: `git diff --stat` prints nothing.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -1 --format=%ae d9207fe)" commit -m "test(audio): pin frame duration rounding against wide arithmetic"
@@ -561,7 +572,7 @@ git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -
 - Consumes: `sendspin::audio::decode::OpusDecoder::new(sample_rate: u32, channels: u8) -> Result<OpusDecoder, Error>`, `Decoder::decode(&self, data: &[u8]) -> Result<Arc<[i32]>, Error>`, and from the `opus-rs` crate the library already depends on, `opus_rs::OpusEncoder::new(48_000, 2, opus_rs::Application::Audio)`, its `bitrate_bps` field and `encode(&input, frame_size, &mut packet)`, and `opus_rs::OpusDecoder::new(48_000, 2)` with `decode(&packet, frame_size, &mut output)`.
 - Produces: test `decoded_samples_match_the_reference_conversion`.
 
-- [ ] **Step 1: Create `tests/opus_decoder.rs`**
+- [x] **Step 1: Create `tests/opus_decoder.rs`**
 
 ```rust
 //! Opus decoder output, checked sample by sample against an independent conversion.
@@ -573,14 +584,14 @@ use std::f32::consts::TAU;
 const FRAME: usize = 960;
 const CHANNELS: usize = 2;
 
-/// A 20 ms stereo packet of a quiet 440 Hz tone, loud on the left and quieter on the right.
-fn tone_packet() -> Result<Vec<u8>, Box<dyn Error>> {
+/// A 20 ms stereo packet of a 440 Hz tone, `left` loud on the left and much quieter on the right.
+fn tone_packet(left: f32) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut encoder = opus_rs::OpusEncoder::new(48_000, CHANNELS, opus_rs::Application::Audio)?;
     encoder.bitrate_bps = 96_000;
     let mut pcm = Vec::with_capacity(FRAME * CHANNELS);
     let mut phase = 0.0_f32;
     for _ in 0..FRAME {
-        pcm.push(0.5 * phase.sin());
+        pcm.push(left * phase.sin());
         pcm.push(0.001 * phase.sin());
         phase += TAU * 440.0 / 48_000.0;
     }
@@ -600,7 +611,7 @@ fn reference_value(sample: f32) -> f64 {
 
 #[test]
 fn decoded_samples_match_the_reference_conversion() -> Result<(), Box<dyn Error>> {
-    let packet = tone_packet()?;
+    let packet = tone_packet(0.5)?;
 
     let mut plain = opus_rs::OpusDecoder::new(48_000, CHANNELS)?;
     let mut floats = vec![0.0_f32; FRAME * CHANNELS];
@@ -629,20 +640,45 @@ fn decoded_samples_match_the_reference_conversion() -> Result<(), Box<dyn Error>
     }));
     Ok(())
 }
+
+#[test]
+fn full_scale_samples_saturate_at_the_integer_limits() -> Result<(), Box<dyn Error>> {
+    let packet = tone_packet(1.0)?;
+
+    let mut plain = opus_rs::OpusDecoder::new(48_000, CHANNELS)?;
+    let mut floats = vec![0.0_f32; FRAME * CHANNELS];
+    let frames = plain.decode(&packet, FRAME, &mut floats)?;
+    floats.truncate(frames * CHANNELS);
+    let got = OpusDecoder::new(48_000, 2)?.decode(&packet)?;
+
+    // The codec overshoots full scale in both directions, so the clamp and the
+    // saturating conversion both run.
+    assert!(floats.iter().any(|sample| *sample >= 1.0));
+    assert!(floats.iter().any(|sample| *sample <= -1.0));
+    for (index, (got, float)) in got.iter().zip(&floats).enumerate() {
+        let want = reference_value(*float);
+        assert!(
+            (f64::from(*got) - want).abs() < 0.5,
+            "sample {index}: {got} is not {want}"
+        );
+    }
+    assert!(got.contains(&i32::MAX) && got.contains(&i32::MIN));
+    Ok(())
+}
 ```
 
-- [ ] **Step 2: Run the test and see it pass**
+- [x] **Step 2: Run the test and see it pass**
 
 Run: `cargo test --all-features --test opus_decoder`
 Expected: `test result: ok. 1 passed; 0 failed`
 
-- [ ] **Step 3: Stage the file**
+- [x] **Step 3: Stage the file**
 
 ```bash
 git add tests/opus_decoder.rs
 ```
 
-- [ ] **Step 4: Plant each fault and see the guard fail**
+- [x] **Step 4: Plant each fault and see the guard fail**
 
 Make one change at a time. After each run, restore the file before the next change.
 
@@ -652,6 +688,7 @@ Make one change at a time. After each run, restore the file before the next chan
 | `src/audio/decode/opus.rs:104`: replace `clamp(-1.0, 1.0) * i32::MAX as f32` with `clamp(-1.0, 1.0) / i32::MAX as f32` | `cargo test --all-features --test opus_decoder` | The same test |
 | `src/audio/decode/opus.rs:104`: replace `sample.clamp(-1.0, 1.0)` with `sample.clamp(1.0, 1.0)` | `cargo test --all-features --test opus_decoder` | The same test |
 | `src/audio/decode/opus.rs:104`: replace `as f32).round() as i32` with `as f32) as i32` | `cargo test --all-features --test opus_decoder` | The same test |
+| `src/audio/decode/opus.rs:104`: replace `as f32).round() as i32` with `as f32).round() as i64 as i32` | `cargo test --all-features --test opus_decoder` | `full_scale_samples_saturate_at_the_integer_limits` |
 
 Restore after each change.
 
@@ -661,7 +698,7 @@ git restore src/audio/decode/opus.rs && git diff --stat
 
 Expected after the last restore: `git diff --stat` prints nothing.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -1 --format=%ae d9207fe)" commit -m "test(audio): compare Opus output with an independent conversion"
@@ -679,14 +716,14 @@ git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -
 - Consumes: the private trait `Conversion` in `src/audio/decode/pcm.rs` with `fn from_i24_le(bytes: [u8; 3]) -> Self` and `fn from_i24_be(bytes: [u8; 3]) -> Self`, implemented for `i32`.
 - Produces: module `audio::decode::pcm::guards` with test `every_24_bit_value_survives_the_conversion`.
 
-- [ ] **Step 1: Add the hook as the last lines of `src/audio/decode/pcm.rs`, after a blank line**
+- [x] **Step 1: Add the hook as the last lines of `src/audio/decode/pcm.rs`, after a blank line**
 
 ```rust
 #[cfg(test)]
 mod guards;
 ```
 
-- [ ] **Step 2: Create `src/audio/decode/pcm/guards.rs`**
+- [x] **Step 2: Create `src/audio/decode/pcm/guards.rs`**
 
 ```rust
 //! Guards for the 24-bit sample conversion, checked over every input.
@@ -704,18 +741,18 @@ fn every_24_bit_value_survives_the_conversion() {
 }
 ```
 
-- [ ] **Step 3: Run the test and see it pass**
+- [x] **Step 3: Run the test and see it pass**
 
 Run: `cargo test --all-features --lib pcm::guards`
 Expected: `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 313 filtered out`
 
-- [ ] **Step 4: Stage the files**
+- [x] **Step 4: Stage the files**
 
 ```bash
 git add src/audio/decode/pcm.rs src/audio/decode/pcm/guards.rs
 ```
 
-- [ ] **Step 5: Plant each fault and see the guard fail**
+- [x] **Step 5: Plant each fault and see the guard fail**
 
 Make one change at a time. After each run, restore the file before the next change.
 
@@ -732,7 +769,7 @@ git restore src/audio/decode/pcm.rs && git diff --stat
 
 Expected after the last restore: `git diff --stat` prints nothing.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -1 --format=%ae d9207fe)" commit -m "test(audio): check the 24-bit conversion over every value"
@@ -754,7 +791,7 @@ git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -
 - Consumes: `src/audio/gain.rs` (`GainRamp::new(sample_rate: u32, initial_gain: f32)`, `GainRamp::advance(&mut self, frames: usize, target: f32)`), `src/audio/sync_correction.rs` (`CorrectionPlanner::new()`, `plan`, `max_soft_correction_us`, `SOFT_CORRECTION_BUDGET`), `src/audio/types.rs` (`AudioFormat`, `Codec::Pcm`, `duration_us`), each compiled by path. The explicit `#[path]` on the hook from Task 2. Kani 0.69.0 installed as described in Step 1.
 - Produces: workspace member `sendspin-proofs` with harnesses `duration_never_overflows`, `plan_never_exceeds_the_speed_limit`, `soft_limit_is_thirty_six_milliseconds`, `ramp_never_panics`, and the runner `python3 -B crates/sendspin-proofs/verify.py`, which Task 8 documents and Task 9 runs.
 
-- [ ] **Step 1: Check the verifier is installed**
+- [x] **Step 1: Check the verifier is installed**
 
 ```bash
 cargo +1.98.0 kani --version
@@ -768,7 +805,7 @@ cargo +1.98.0 install --locked kani-verifier --version 0.69.0
 cargo +1.98.0 kani setup
 ```
 
-- [ ] **Step 2: Make the repository a workspace**
+- [x] **Step 2: Make the repository a workspace**
 
 In the root `Cargo.toml`, insert these lines and a blank line directly above `[profile.release]`.
 
@@ -779,7 +816,7 @@ members = ["crates/sendspin-proofs"]
 
 The root package stays the default member, so plain `cargo build` and `cargo test` behave as before.
 
-- [ ] **Step 3: Create `crates/sendspin-proofs/Cargo.toml`**
+- [x] **Step 3: Create `crates/sendspin-proofs/Cargo.toml`**
 
 ```toml
 [package]
@@ -800,7 +837,7 @@ unexpected_cfgs = { level = "deny", check-cfg = ['cfg(kani)'] }
 ignored = ["log"]
 ```
 
-- [ ] **Step 4: Create `crates/sendspin-proofs/src/lib.rs`**
+- [x] **Step 4: Create `crates/sendspin-proofs/src/lib.rs`**
 
 ```rust
 //! Kani proofs of the SDK's audio arithmetic. This crate compiles the SDK's own source files.
@@ -876,14 +913,26 @@ fn ramp_never_panics() {
     let first: f32 = kani::any();
     let second: f32 = kani::any();
     kani::assume((0.0..=1.0).contains(&first) && (0.0..=1.0).contains(&second));
-    let mut ramp = GainRamp::new(kani::any(), kani::any());
-    ramp.advance(kani::any(), first);
-    ramp.advance(kani::any(), second);
-    kani::cover!(first != second);
+    let sample_rate: u32 = kani::any();
+    let initial: f32 = kani::any();
+    let first_frames: usize = kani::any();
+    let second_frames: usize = kani::any();
+    let mut ramp = GainRamp::new(sample_rate, initial);
+    ramp.advance(first_frames, first);
+    ramp.advance(second_frames, second);
+    // Inputs for which both calls start a ramp and step along it.
+    kani::cover!(
+        sample_rate >= 50
+            && first_frames > 0
+            && second_frames > 0
+            && (0.0..=1.0).contains(&initial)
+            && initial != first
+            && first != second
+    );
 }
 ```
 
-- [ ] **Step 5: Create `crates/sendspin-proofs/verify.py`**
+- [x] **Step 5: Create `crates/sendspin-proofs/verify.py`**
 
 ```python
 """Run the audio proofs and reject missing, partial or vacuous reports."""
@@ -893,6 +942,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import time
 
@@ -908,14 +958,17 @@ KANI = "0.69.0"
 COMPILER = "beta-2026-12-22"
 
 
+def code_only(source):
+    """The proof source without comments, on one line."""
+    return " ".join(re.sub(r"//[^\n]*", "", source).split())
+
+
 def contract_digest(source):
-    """Hash the top-level Kani functions in spec.lock's normalized form."""
-    code = re.sub(r"//[^\n]*", "", source)
-    blocks = re.findall(r"(?ms)^#\[kani::proof\].*?^}", code)
-    if len(blocks) != len(HARNESSES):
+    """Hash everything the proofs compile: harnesses, imports and module paths."""
+    code = code_only(source)
+    if code.count("#[kani::proof]") != len(HARNESSES):
         raise ValueError("Unexpected proof count")
-    contracts = "\n".join("KANI_HARNESS: " + " ".join(b.split()) for b in blocks)
-    return hashlib.sha256(contracts.encode()).hexdigest()
+    return hashlib.sha256(code.encode()).hexdigest()
 
 
 def check_inputs():
@@ -923,11 +976,12 @@ def check_inputs():
     lock = json.loads((HERE / "spec.lock").read_text())
     if contract_digest(source) != lock["contract_asts"]["src/lib.rs"]:
         raise ValueError("Proof contract changed. Review before updating spec.lock")
+    code = code_only(source)
     for module in MODULES:
-        if f'#[path = "../../../src/audio/{module}.rs"]\nmod {module};' not in source:
+        if f'#[path = "../../../src/audio/{module}.rs"] mod {module};' not in code:
             raise ValueError(f"Expected the SDK {module} module")
-    if "#![forbid(unsafe_code)]" not in source or re.search(
-        r"kani\s*::\s*(stub|stub_verified)\b", source
+    if "#![forbid(unsafe_code)]" not in code or re.search(
+        r"kani\s*::\s*(stub|stub_verified)\b", code
     ):
         raise ValueError("Unexpected proof stubs or unsafe policy")
     home = Path(os.environ.get("KANI_HOME", Path.home() / ".kani"))
@@ -969,21 +1023,29 @@ def main():
     ).strip()
     print("SDK checkout", revision, flush=True)
     start = time.monotonic()
-    run = subprocess.run(
+    run = subprocess.Popen(
         ["cargo", "kani", "--output-format", "regular"],
         cwd=HERE,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        timeout=600,
+        start_new_session=True,
     )
     try:
-        run.check_returncode()
-        check_report(run.stdout)
-    except (ValueError, subprocess.CalledProcessError):
-        print(run.stdout)
+        report, _ = run.communicate(timeout=600)
+    except subprocess.TimeoutExpired:
+        # Solvers are grandchildren, so stop the whole group and show what it printed.
+        os.killpg(run.pid, signal.SIGKILL)
+        print(run.communicate()[0])
         raise
-    for line in run.stdout.splitlines():
+    try:
+        if run.returncode:
+            raise ValueError(f"cargo kani exited with {run.returncode}")
+        check_report(report)
+    except ValueError:
+        print(report)
+        raise
+    for line in report.splitlines():
         if line.lstrip().startswith(
             (
                 "Kani Rust",
@@ -1003,7 +1065,7 @@ if __name__ == "__main__":
     main()
 ```
 
-- [ ] **Step 6: Create `crates/sendspin-proofs/test_verify.py`**
+- [x] **Step 6: Create `crates/sendspin-proofs/test_verify.py`**
 
 ```python
 """Offline checks for incomplete proof results."""
@@ -1034,6 +1096,7 @@ class ProofReport(unittest.TestCase):
             "",
             full.split("Complete -")[0],
             full.replace("duration_never_overflows", "soft_limit_is_thirty_six_milliseconds"),
+            full.replace("Complete -", "Checking harness extra...\nComplete -"),
             full.replace("0 of 20 failed", "1 of 20 failed", 1),
             full.replace("3 of 3 cover", "2 of 3 cover"),
             full.replace("SATISFIED", "UNSATISFIABLE", 1),
@@ -1051,9 +1114,22 @@ class ProofReport(unittest.TestCase):
             self.assertIn(strong, source)
             weakened = source.replace(strong, weak)
             self.assertNotEqual(contract_digest(source), contract_digest(weakened))
+
+    def test_replacing_an_sdk_type_changes_the_digest(self):
+        source = (HERE / "src" / "lib.rs").read_text()
+        for real, fake in (
+            ("use gain::GainRamp;", "struct GainRamp;"),
+            ('#[path = "../../../src/audio/types.rs"]', '#[path = "types.rs"]'),
+        ):
+            self.assertIn(real, source)
+            self.assertNotEqual(contract_digest(source), contract_digest(source.replace(real, fake)))
+
+    def test_comments_do_not_change_the_digest(self):
+        source = (HERE / "src" / "lib.rs").read_text()
+        self.assertEqual(contract_digest(source), contract_digest(source + "// A note.\n"))
 ```
 
-- [ ] **Step 7: Create `crates/sendspin-proofs/spec.lock`**
+- [x] **Step 7: Create `crates/sendspin-proofs/spec.lock`**
 
 ```json
 {
@@ -1061,34 +1137,34 @@ class ProofReport(unittest.TestCase):
   "tla_files": {},
   "lean_files": {},
   "contract_asts": {
-    "src/lib.rs": "646ea09746f9af958431b37985239a34a52a5dd83a9ceb90c2d9ea80b4f7f8e3"
+    "src/lib.rs": "c7b10983aa00eebd91eb38e613ca24612fc42327113b31bb334d393b1967910a"
   },
   "whitelisted_unsafe_files": []
 }
 ```
 
-- [ ] **Step 8: Check that ordinary builds are unaffected**
+- [x] **Step 8: Check that ordinary builds are unaffected**
 
 Run: `cargo fmt --all -- --check && cargo clippy --workspace --all-targets --all-features -- -D warnings`
 Expected: no formatting output, and Clippy ends with `Finished` and no warning that names `sendspin-proofs`.
 
-- [ ] **Step 9: Run the runner's own tests**
+- [x] **Step 9: Run the runner's own tests**
 
 Run: `python3 -B -m unittest discover -s crates/sendspin-proofs`
-Expected: `Ran 3 tests` and `OK`. A digest mismatch here means `src/lib.rs` was not typed exactly as written.
+Expected: `Ran 5 tests` and `OK`. A digest mismatch here means `src/lib.rs` was not typed exactly as written.
 
-- [ ] **Step 10: Run the proofs and see them pass**
+- [x] **Step 10: Run the proofs and see them pass**
 
 Run: `RUSTUP_TOOLCHAIN=1.98.0 python3 -B crates/sendspin-proofs/verify.py`
 Expected: four `VERIFICATION:- SUCCESSFUL` lines, then `Complete - 4 successfully verified harnesses, 0 failures, 4 total.` The measured run took 24 seconds on a warm build. The first build takes a few minutes longer.
 
-- [ ] **Step 11: Stage the files**
+- [x] **Step 11: Stage the files**
 
 ```bash
 git add Cargo.toml crates/sendspin-proofs
 ```
 
-- [ ] **Step 12: Plant each fault and see the proof fail**
+- [x] **Step 12: Plant each fault and see the proof fail**
 
 The command for each row is the one below with the harness name filled in.
 
@@ -1111,7 +1187,7 @@ git restore src/audio/sync_correction.rs src/audio/types.rs src/audio/gain.rs &&
 
 Expected after the last restore: `git diff --stat` prints nothing.
 
-- [ ] **Step 13: Commit**
+- [x] **Step 13: Commit**
 
 ```bash
 git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -1 --format=%ae d9207fe)" commit -m "test(audio): prove overflow, speed limit and reanchor bounds with opt-in Kani"
@@ -1129,17 +1205,18 @@ git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -
 - Consumes: the four harness names, the seven witnesses and the runner from Task 7.
 - Produces: nothing later tasks call.
 
-- [ ] **Step 1: Create `crates/sendspin-proofs/README.md`**
+- [x] **Step 1: Create `crates/sendspin-proofs/README.md`**
 
 ```markdown
 # Sendspin proofs
 
-This crate holds opt-in Kani proofs. They check arithmetic in the audio path for every input in a
-stated range, where ordinary tests can only sample. The [proofs](src/lib.rs) compile three SDK files by path:
+This crate holds opt-in Kani proofs. They check arithmetic in the audio path
+for every input in a stated range, where ordinary tests can only sample. The
+[proofs](src/lib.rs) compile three SDK files by path:
 [gain.rs](../../src/audio/gain.rs),
 [sync_correction.rs](../../src/audio/sync_correction.rs) and
-[types.rs](../../src/audio/types.rs). In an ordinary build the crate is empty. Ordinary SDK builds and tests need
-no verifier.
+[types.rs](../../src/audio/types.rs). In an ordinary build the crate is empty,
+so ordinary SDK builds and tests need no verifier.
 
 ## Run from the SDK checkout
 
@@ -1158,9 +1235,10 @@ python3 -B crates/sendspin-proofs/verify.py
 The runner requires Python 3.11+, the pinned verifier, exactly four successful
 harnesses and all seven reachability witnesses. A nonzero exit, a 600-second
 timeout, an incomplete report or a missing witness fails the run. The
-[Kani proofs job](../../.github/workflows/kani.yml) has a 15-minute total budget
-including installation. Use manual dispatch, or check the **Run Kani proofs** box in a pull
-request description. Use `- [x] Run Kani proofs` as the complete line.
+[Kani proofs job](../../.github/workflows/kani.yml) has a 15-minute total
+budget including installation. Use manual dispatch, or check the **Run Kani
+proofs** box in a pull request description. Use `- [x] Run Kani proofs` as the
+complete line. The job skips pull requests from other repositories.
 
 To inspect one result or obtain a concrete input on failure, run the following
 from the checkout. Substitute the harness name from the table as needed.
@@ -1179,10 +1257,12 @@ cargo kani -p sendspin-proofs --exact --harness duration_never_overflows -Z conc
 | `ramp_never_panics` | Two successive `GainRamp::advance` calls complete without overflow. | Every sample rate, starting gain and frame count, with both targets from 0.0 to 1.0 |
 
 The proofs make three assumptions, each a limit of capacity or of a trusted
-caller. A buffer holds at most 2^43 samples, which is 32 TiB. An `AudioFormat`
-has a nonzero channel count and sample rate, because `StreamDecoder::new`
-rejects zero for both. Target gains lie from 0.0 to 1.0, because
-`GainControl::gain` ends in a clamp to that range. The proofs use no stubs.
+caller. A buffer holds at most 2^43 samples, which is 32 TiB. The channel
+count and sample rate are nonzero: `StreamDecoder::new` rejects zero for both,
+and `duration_us` itself asserts it in debug builds. `AudioFormat` is a public
+struct, so a caller that builds one by hand with a zero is outside the proof.
+Target gains lie from 0.0 to 1.0, because `GainControl::gain` ends in a clamp
+to that range. The proofs use no stubs.
 
 These checks do not prove that a duration is rounded correctly, that a
 correction interval has the right value below the limit, or anything about
@@ -1207,14 +1287,14 @@ Each must fail.
 ## Audit
 
 Initial evidence uses SDK `d9207fe` on Linux x86-64. All four harnesses passed
-with seven of seven witnesses in 20.91 seconds on a warm build, excluding
+with seven of seven witnesses in 21.52 seconds on a warm build, excluding
 setup. Record the exact checkout, versions, runtime and any scope changes on
 subsequent runs.
 
 1. **Specification. PASS.** The four changes above each failed their intended
    check and the unchanged SDK passed.
 2. **Implementation. PASS.** The checker compiles the SDK's own source files.
-   The crate adds the `log` crate because `gain.rs` logs.
+   Under Kani the crate adds the `log` crate because `gain.rs` logs.
 3. **Bounds. BOUNDED.** The table defines each input domain. The planner
    proof uses the Kissat solver. An exact check of duration rounding over
    64-bit inputs did not finish in 600 seconds and is left to ordinary tests.
@@ -1224,15 +1304,16 @@ subsequent runs.
 
 Maintenance is this crate, a small report checker and one optional CI
 job. Changes to an SDK module location, the Kani version or the report format
-require review. The `spec.lock` digest covers the four normalized proof
-functions, including their assumptions. Review the assertions, bounds and
-witnesses before updating the digest with `contract_digest` in
+require review. The `spec.lock` digest covers all of `src/lib.rs` apart from
+comments: the proof functions with their assumptions, the imports and the
+module paths. Review the assertions, bounds and witnesses before updating the
+digest with `contract_digest` in
 [verify.py](verify.py). Rerun the faults when a contract changes.
 ```
 
 Write the two `~~~` blocks above as ordinary triple-backtick fences in the file. They are shown with tildes here only so they nest inside this plan.
 
-- [ ] **Step 2: Create `.github/workflows/kani.yml`**
+- [x] **Step 2: Create `.github/workflows/kani.yml`**
 
 ```yaml
 name: Kani proofs
@@ -1244,6 +1325,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: kani-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   proofs:
@@ -1273,12 +1358,12 @@ jobs:
           python3 -B crates/sendspin-proofs/verify.py
 ```
 
-- [ ] **Step 3: Check both files**
+- [x] **Step 3: Check both files**
 
 Run: `typos crates/sendspin-proofs .github/workflows/kani.yml && actionlint .github/workflows/kani.yml && echo checked`
 Expected: `checked` and nothing else.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add crates/sendspin-proofs/README.md .github/workflows/kani.yml
@@ -1299,17 +1384,17 @@ git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -
 - Consumes: every guard from Tasks 1 to 7.
 - Produces: the evidence that step 1 is done.
 
-- [ ] **Step 1: The repository's own formatting and Clippy gates**
+- [x] **Step 1: The repository's own formatting and Clippy gates**
 
 Run: `cargo fmt --all -- --check && cargo clippy --workspace --all-targets --all-features -- -D warnings`
 Expected: no formatting output, and Clippy ends with `Finished`.
 
-- [ ] **Step 2: Whole test suite**
+- [x] **Step 2: Whole test suite**
 
 Run: `cargo test --workspace --all-features 2>&1 | rg "^test result" | awk '{p+=$4; f+=$6; i+=$8} END {print p, "passed", f, "failed", i, "ignored"}'`
-Expected: `585 passed 0 failed 2 ignored`
+Expected: `587 passed 0 failed 2 ignored`
 
-- [ ] **Step 3: Re-run the mutants the old tests missed**
+- [x] **Step 3: Re-run the mutants the old tests missed**
 
 ```bash
 cargo mutants --output target/guards -j 3 --all-features \
@@ -1344,25 +1429,84 @@ src/audio/decode/pcm.rs:141:17: replace | with ^ in <impl Conversion for i32>::f
 
 The measured run reported 36 caught, 8 missed and 1 that did not compile. One of the nine was reported as caught because `test_stalled_handshake_is_reaped_and_frees_slot`, an existing timing test, failed on a busy machine. Any other mutant in `missed.txt` is a gap. Stop and report it.
 
-- [ ] **Step 4: Proofs**
+When this plan was executed the run reported 34 caught, 10 missed and 1 that did not compile. The ten were the nine above and `src/audio/synced_player.rs:1194:13`, a callback counter used only in log lines. The tool's filter sweeps in three such `delete field` mutants that are not conversions. That one was caught in the earlier run and missed in this one, so the existing test that catches it depends on timing. It is recorded in the design doc under "Found along the way".
+
+- [x] **Step 4: Proofs**
 
 Run: `python3 -B -m unittest discover -s crates/sendspin-proofs && RUSTUP_TOOLCHAIN=1.98.0 python3 -B crates/sendspin-proofs/verify.py`
 Expected: `OK`, then `Complete - 4 successfully verified harnesses, 0 failures, 4 total.`
 
-- [ ] **Step 5: Confirm shipped code is untouched**
+- [x] **Step 5: Confirm shipped code is untouched**
 
 Run: `git diff --stat d9207fe -- src ':!src/audio/sync_correction/guards.rs' ':!src/audio/decode/pcm/guards.rs'`
 Expected: exactly two files, `src/audio/decode/pcm.rs` with 3 insertions and `src/audio/sync_correction.rs` with 5, and no deletions.
 
-- [ ] **Step 6: Confirm the published package is unchanged**
+- [x] **Step 6: Confirm the published package is unchanged**
 
 Run: `cargo package --list --allow-dirty | rg "^crates" | wc -l`
 Expected: `0`. The proof crate is not shipped inside the library.
 
-- [ ] **Step 7: Push the branch**
+- [x] **Step 7: Push the branch**
 
 ```bash
 git push -u origin phillip/wonderful-lovelace-5dsotd
 ```
 
-Expected: the branch is updated. Do not open a pull request.
+Expected: the branch is updated. The owner then asked for a pull request to the fork.
+
+
+---
+
+### Task 10: Whole-branch review and its fixes
+
+**Files:**
+- Modify: `tests/opus_decoder.rs`, `tests/raw_clock.rs`, `tests/audio_format.rs`, `src/audio/sync_correction/guards.rs`
+- Modify: `crates/sendspin-proofs/src/lib.rs`, `verify.py`, `test_verify.py`, `spec.lock`, `README.md`
+- Modify: `.github/workflows/kani.yml`
+- Modify: `docs/superpowers/specs/2026-12-25-lint-guards-design.md`
+
+**Interfaces:**
+- Consumes: the finished branch from Task 9.
+- Produces: the branch the pull request is opened from.
+
+The Native approach ends with one independent review of the whole branch. The code in Tasks 1 to 8 above is shown as it stands after that review, so this task lists what the review changed.
+
+- [x] **Step 1: Run the review**
+
+A fresh reviewer read `git diff d9207fe HEAD` without being told the expected result, and planted its own faults in a scratch worktree.
+
+- [x] **Step 2: Pin two rewrites the guards let through**
+
+| Fault | Guard added | Seen to fail |
+| --- | --- | --- |
+| `opus.rs:104`: `.round() as i64 as i32`, which turns a full-scale sample into the most negative value | `full_scale_samples_saturate_at_the_integer_limits` in `tests/opus_decoder.rs` | Yes |
+| `sync_correction.rs:126`: `if excess_us > 0 && !remaining.is_zero()`, which drops the deadline when no time is left | `speed_limit_sets_the_rate_when_no_time_is_left` in `src/audio/sync_correction/guards.rs` | Yes |
+
+- [x] **Step 3: Make the proof runner reject a replaced SDK type**
+
+The digest in `spec.lock` covered only the proof functions, so replacing `use gain::GainRamp;` with a local stub still passed. It now covers all of `src/lib.rs` bar comments, and `test_verify.py` has a case for it. The ramp proof's witness names inputs that start a ramp. A timed-out run prints its output and stops its solvers.
+
+- [x] **Step 4: Smaller fixes**
+
+- `tests/raw_clock.rs`: the lower bound of the forward test no longer fails if the thread stalls for two seconds.
+- `tests/audio_format.rs`: the sweep up to 2^40 frames is compiled only where `usize` is 64 bits.
+- `.github/workflows/kani.yml`: a newer run cancels an older one for the same pull request.
+- `crates/sendspin-proofs/README.md`: the zero-rate assumption is worded as what it is, and the note on pull requests from other repositories is added.
+
+- [x] **Step 5: Correct the inventory**
+
+The review showed the design's count of risky lines had missed `audio/synced_player.rs`, `audio/diagnostics.rs` and `opus.rs:36`. A mutation run over the queue arithmetic there found it already guarded. Nine timing lines inside the audio callback are not guarded and cannot be without moving code. The design doc records them under Accepted gaps, with the rule that step 2 moves that arithmetic into plain functions and tests them before rewriting those lines.
+
+- [x] **Step 6: Verify again**
+
+```bash
+cargo fmt --all -- --check && cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features 2>&1 | rg "^test result" | awk '{p+=$4; f+=$6; i+=$8} END {print p, "passed", f, "failed", i, "ignored"}'
+python3 -B -m unittest discover -s crates/sendspin-proofs && RUSTUP_TOOLCHAIN=1.98.0 python3 -B crates/sendspin-proofs/verify.py
+```
+
+Expected: Clippy ends with `Finished`, then `587 passed 0 failed 2 ignored`, then `OK` and `Complete - 4 successfully verified harnesses, 0 failures, 4 total.`
+
+- [x] **Step 7: Commit and push**
+
+The fixes are three commits: the two tests with the hardened bounds, the proof runner, and the documents.

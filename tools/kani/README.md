@@ -8,6 +8,8 @@ so ordinary builds and tests need no verifier.
 ## Run
 
 Use rustup and a [supported Kani host](https://model-checking.github.io/kani/install-guide.html).
+Kani compiles the whole crate, so the host also needs what an ordinary build
+needs: on Linux, the ALSA development headers (`libasound2-dev`).
 The [Kani proofs job](../../.github/workflows/kani.yml) runs the same commands
 on every pull request.
 

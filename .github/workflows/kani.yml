@@ -36,5 +36,5 @@ jobs:
           cargo kani --version
       - name: Check the runner and run the proofs
         run: |
-          python3 -B -m unittest discover -s crates/sendspin-proofs
-          python3 -B crates/sendspin-proofs/verify.py
+          python3 -B -m unittest discover -s tools/kani
+          python3 -B tools/kani/verify.py

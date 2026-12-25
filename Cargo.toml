@@ -6,6 +6,7 @@ authors = ["Sendspin Contributors"]
 description = "Hyper-efficient Rust implementation of the Sendspin Protocol for synchronized multi-room audio streaming"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Sendspin/sendspin-rs"
+exclude = ["/tools"]
 
 [features]
 default = []
@@ -73,8 +74,8 @@ env_logger = "0.11"
 clap = { version = "4.6", features = ["derive"] }
 mdns-sd = "0.20"
 
-[workspace]
-members = ["crates/sendspin-proofs"]
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [profile.release]
 opt-level = 3

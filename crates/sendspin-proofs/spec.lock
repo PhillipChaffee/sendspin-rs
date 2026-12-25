@@ -1,9 +1,0 @@
-{
-  "version": 1,
-  "tla_files": {},
-  "lean_files": {},
-  "contract_asts": {
-    "src/lib.rs": "c7b10983aa00eebd91eb38e613ca24612fc42327113b31bb334d393b1967910a"
-  },
-  "whitelisted_unsafe_files": []
-}

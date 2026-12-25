@@ -465,9 +465,7 @@ impl Default for OutputDelaySettle {
     }
 }
 
-// The explicit path lets crates/sendspin-proofs, which compiles this file by path, be formatted.
 #[cfg(test)]
-#[path = "sync_correction/guards.rs"]
 mod guards;
 
 #[cfg(test)]

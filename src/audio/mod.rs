@@ -17,6 +17,8 @@ pub mod types;
 
 pub(crate) mod player_api;
 mod player_session;
+#[cfg(kani)]
+mod proofs;
 
 pub use crate::protocol::messages::StreamPlayerConfig;
 pub use gain::GainControl;

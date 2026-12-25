@@ -1,18 +1,9 @@
-//! Kani proofs of the SDK's audio arithmetic. This crate compiles the SDK's own source files.
-#![cfg(kani)]
+//! Kani proofs of the audio arithmetic, built only by `cargo kani`. tools/kani has the runner.
 #![forbid(unsafe_code)]
-#![allow(dead_code, reason = "the SDK modules hold more than these proofs call")]
 
-#[path = "../../../src/audio/gain.rs"]
-mod gain;
-#[path = "../../../src/audio/sync_correction.rs"]
-mod sync_correction;
-#[path = "../../../src/audio/types.rs"]
-mod types;
-
-use gain::GainRamp;
-use sync_correction::{CorrectionPlanner, SOFT_CORRECTION_BUDGET};
-use types::{AudioFormat, Codec};
+use super::gain::GainRamp;
+use super::sync_correction::{CorrectionPlanner, SOFT_CORRECTION_BUDGET};
+use super::types::{AudioFormat, Codec};
 
 // A buffer of 2^43 samples is 32 TiB, so the bound is one of memory, not of the peer.
 // Zero channels and a zero rate never reach an `AudioFormat`: `StreamDecoder::new` rejects them.

@@ -199,3 +199,6 @@ fn test_sample_from_i24_be_boundary_values() {
     let zero = i32::from_i24_be([0x00, 0x00, 0x00]);
     assert_eq!(zero, 0);
 }
+
+#[cfg(test)]
+mod guards;

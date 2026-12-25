@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import time
 
@@ -20,14 +21,17 @@ KANI = "0.69.0"
 COMPILER = "beta-2026-12-22"
 
 
+def code_only(source):
+    """The proof source without comments, on one line."""
+    return " ".join(re.sub(r"//[^\n]*", "", source).split())
+
+
 def contract_digest(source):
-    """Hash the top-level Kani functions in spec.lock's normalized form."""
-    code = re.sub(r"//[^\n]*", "", source)
-    blocks = re.findall(r"(?ms)^#\[kani::proof\].*?^}", code)
-    if len(blocks) != len(HARNESSES):
+    """Hash everything the proofs compile: harnesses, imports and module paths."""
+    code = code_only(source)
+    if code.count("#[kani::proof]") != len(HARNESSES):
         raise ValueError("Unexpected proof count")
-    contracts = "\n".join("KANI_HARNESS: " + " ".join(b.split()) for b in blocks)
-    return hashlib.sha256(contracts.encode()).hexdigest()
+    return hashlib.sha256(code.encode()).hexdigest()
 
 
 def check_inputs():
@@ -35,11 +39,12 @@ def check_inputs():
     lock = json.loads((HERE / "spec.lock").read_text())
     if contract_digest(source) != lock["contract_asts"]["src/lib.rs"]:
         raise ValueError("Proof contract changed. Review before updating spec.lock")
+    code = code_only(source)
     for module in MODULES:
-        if f'#[path = "../../../src/audio/{module}.rs"]\nmod {module};' not in source:
+        if f'#[path = "../../../src/audio/{module}.rs"] mod {module};' not in code:
             raise ValueError(f"Expected the SDK {module} module")
-    if "#![forbid(unsafe_code)]" not in source or re.search(
-        r"kani\s*::\s*(stub|stub_verified)\b", source
+    if "#![forbid(unsafe_code)]" not in code or re.search(
+        r"kani\s*::\s*(stub|stub_verified)\b", code
     ):
         raise ValueError("Unexpected proof stubs or unsafe policy")
     home = Path(os.environ.get("KANI_HOME", Path.home() / ".kani"))
@@ -81,21 +86,29 @@ def main():
     ).strip()
     print("SDK checkout", revision, flush=True)
     start = time.monotonic()
-    run = subprocess.run(
+    run = subprocess.Popen(
         ["cargo", "kani", "--output-format", "regular"],
         cwd=HERE,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        timeout=600,
+        start_new_session=True,
     )
     try:
-        run.check_returncode()
-        check_report(run.stdout)
-    except (ValueError, subprocess.CalledProcessError):
-        print(run.stdout)
+        report, _ = run.communicate(timeout=600)
+    except subprocess.TimeoutExpired:
+        # Solvers are grandchildren, so stop the whole group and show what it printed.
+        os.killpg(run.pid, signal.SIGKILL)
+        print(run.communicate()[0])
         raise
-    for line in run.stdout.splitlines():
+    try:
+        if run.returncode:
+            raise ValueError(f"cargo kani exited with {run.returncode}")
+        check_report(report)
+    except ValueError:
+        print(report)
+        raise
+    for line in report.splitlines():
         if line.lstrip().startswith(
             (
                 "Kani Rust",

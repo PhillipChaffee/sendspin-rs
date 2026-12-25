@@ -71,8 +71,20 @@ fn ramp_never_panics() {
     let first: f32 = kani::any();
     let second: f32 = kani::any();
     kani::assume((0.0..=1.0).contains(&first) && (0.0..=1.0).contains(&second));
-    let mut ramp = GainRamp::new(kani::any(), kani::any());
-    ramp.advance(kani::any(), first);
-    ramp.advance(kani::any(), second);
-    kani::cover!(first != second);
+    let sample_rate: u32 = kani::any();
+    let initial: f32 = kani::any();
+    let first_frames: usize = kani::any();
+    let second_frames: usize = kani::any();
+    let mut ramp = GainRamp::new(sample_rate, initial);
+    ramp.advance(first_frames, first);
+    ramp.advance(second_frames, second);
+    // Inputs for which both calls start a ramp and step along it.
+    kani::cover!(
+        sample_rate >= 50
+            && first_frames > 0
+            && second_frames > 0
+            && (0.0..=1.0).contains(&initial)
+            && initial != first
+            && first != second
+    );
 }

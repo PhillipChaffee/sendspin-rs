@@ -28,7 +28,7 @@ timeout, an incomplete report or a missing witness fails the run. The
 [Kani proofs job](../../.github/workflows/kani.yml) has a 15-minute total
 budget including installation. Use manual dispatch, or check the **Run Kani
 proofs** box in a pull request description. Use `- [x] Run Kani proofs` as the
-complete line.
+complete line. The job skips pull requests from other repositories.
 
 To inspect one result or obtain a concrete input on failure, run the following
 from the checkout. Substitute the harness name from the table as needed.
@@ -47,10 +47,12 @@ cargo kani -p sendspin-proofs --exact --harness duration_never_overflows -Z conc
 | `ramp_never_panics` | Two successive `GainRamp::advance` calls complete without overflow. | Every sample rate, starting gain and frame count, with both targets from 0.0 to 1.0 |
 
 The proofs make three assumptions, each a limit of capacity or of a trusted
-caller. A buffer holds at most 2^43 samples, which is 32 TiB. An `AudioFormat`
-has a nonzero channel count and sample rate, because `StreamDecoder::new`
-rejects zero for both. Target gains lie from 0.0 to 1.0, because
-`GainControl::gain` ends in a clamp to that range. The proofs use no stubs.
+caller. A buffer holds at most 2^43 samples, which is 32 TiB. The channel
+count and sample rate are nonzero: `StreamDecoder::new` rejects zero for both,
+and `duration_us` itself asserts it in debug builds. `AudioFormat` is a public
+struct, so a caller that builds one by hand with a zero is outside the proof.
+Target gains lie from 0.0 to 1.0, because `GainControl::gain` ends in a clamp
+to that range. The proofs use no stubs.
 
 These checks do not prove that a duration is rounded correctly, that a
 correction interval has the right value below the limit, or anything about
@@ -92,7 +94,8 @@ subsequent runs.
 
 Maintenance is this crate, a small report checker and one optional CI
 job. Changes to an SDK module location, the Kani version or the report format
-require review. The `spec.lock` digest covers the four normalized proof
-functions, including their assumptions. Review the assertions, bounds and
-witnesses before updating the digest with `contract_digest` in
+require review. The `spec.lock` digest covers all of `src/lib.rs` apart from
+comments: the proof functions with their assumptions, the imports and the
+module paths. Review the assertions, bounds and witnesses before updating the
+digest with `contract_digest` in
 [verify.py](verify.py). Rerun the faults when a contract changes.

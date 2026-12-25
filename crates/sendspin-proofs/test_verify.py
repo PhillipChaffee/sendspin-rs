@@ -26,6 +26,7 @@ class ProofReport(unittest.TestCase):
             "",
             full.split("Complete -")[0],
             full.replace("duration_never_overflows", "soft_limit_is_thirty_six_milliseconds"),
+            full.replace("Complete -", "Checking harness extra...\nComplete -"),
             full.replace("0 of 20 failed", "1 of 20 failed", 1),
             full.replace("3 of 3 cover", "2 of 3 cover"),
             full.replace("SATISFIED", "UNSATISFIABLE", 1),
@@ -43,3 +44,16 @@ class ProofReport(unittest.TestCase):
             self.assertIn(strong, source)
             weakened = source.replace(strong, weak)
             self.assertNotEqual(contract_digest(source), contract_digest(weakened))
+
+    def test_replacing_an_sdk_type_changes_the_digest(self):
+        source = (HERE / "src" / "lib.rs").read_text()
+        for real, fake in (
+            ("use gain::GainRamp;", "struct GainRamp;"),
+            ('#[path = "../../../src/audio/types.rs"]', '#[path = "types.rs"]'),
+        ):
+            self.assertIn(real, source)
+            self.assertNotEqual(contract_digest(source), contract_digest(source.replace(real, fake)))
+
+    def test_comments_do_not_change_the_digest(self):
+        source = (HERE / "src" / "lib.rs").read_text()
+        self.assertEqual(contract_digest(source), contract_digest(source + "// A note.\n"))

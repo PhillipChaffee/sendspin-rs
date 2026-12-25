@@ -1,23 +1,21 @@
 name: Kani proofs
 
 on:
-  workflow_dispatch:
   pull_request:
-    types: [opened, reopened, synchronize, edited]
+  push:
+    branches:
+      - main
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: kani-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   proofs:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
-       contains(github.event.pull_request.body, '[x] Run Kani proofs'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -26,7 +24,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Install the pinned verifier and its Rust compiler
         run: |

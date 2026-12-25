@@ -1,3 +1,5 @@
+//! The clock trait, its bridge to `Instant` and clock sync over a mock clock.
+
 use sendspin::sync::{Clock, ClockSync, DefaultClock};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
@@ -245,4 +247,73 @@ fn test_mock_clock_bridge_round_trip() {
     }
     // If micros_to_instant returned None, the mock's value was before
     // Instant's epoch — that's a valid outcome for this test.
+}
+
+/// Whole microseconds in `duration`, as the clock counts them.
+fn micros(duration: Duration) -> i64 {
+    i64::try_from(duration.as_micros()).unwrap_or(i64::MAX)
+}
+
+#[test]
+fn micros_to_instant_moves_by_the_requested_distance() {
+    let clock = MockClock::new(1_000_000);
+    let ahead = Duration::from_millis(500);
+    let behind = Duration::from_millis(40);
+
+    let before = Instant::now();
+    let future = clock.micros_to_instant(1_500_000);
+    let past = clock.micros_to_instant(960_000);
+    let after = Instant::now();
+
+    assert!(future.is_some_and(|at| before + ahead <= at && at <= after + ahead));
+    assert!(past.is_some_and(|at| before <= at + behind && at + behind <= after));
+}
+
+#[test]
+fn instant_to_micros_counts_a_future_instant_forward() {
+    let clock = MockClock::new(1_000_000);
+    let ahead = Duration::from_secs(2);
+
+    let before = Instant::now();
+    let got = clock.instant_to_micros(before + ahead);
+    let elapsed = before.elapsed();
+
+    assert!(got <= 1_000_000 + micros(ahead));
+    assert!(got >= 1_000_000 + micros(ahead) - micros(elapsed) - 1);
+}
+
+#[test]
+fn instant_to_micros_counts_a_past_instant_backward() {
+    let clock = MockClock::new(1_000_000);
+    let behind = Duration::from_millis(40);
+
+    let before = Instant::now();
+    let target = before.checked_sub(behind);
+    let got = target.map(|at| clock.instant_to_micros(at));
+    let elapsed = before.elapsed();
+
+    assert!(got.is_some_and(|micros_now| micros_now <= 1_000_000 - micros(behind)));
+    assert!(got.is_some_and(|micros_now| micros_now >= 1_000_000 - micros(behind + elapsed)));
+}
+
+#[test]
+fn synchronized_clock_maps_server_time_to_an_instant() {
+    let clock = Arc::new(MockClock::new(100_000));
+    let shared: Arc<dyn Clock> = clock.clone();
+    let mut sync = ClockSync::new(shared);
+    // Two rounds that each measure the server 5_005 us ahead of this clock.
+    sync.update(100_000, 105_100, 105_110, 100_200);
+    sync.update(1_100_000, 1_105_100, 1_105_110, 1_100_200);
+    clock.set(1_100_200);
+    assert_eq!(sync.server_to_client_micros(1_605_200), Some(1_600_195));
+
+    let ahead = Duration::from_micros(499_995);
+    let before = Instant::now();
+    let at = sync.server_to_local_instant(1_605_200);
+    let with_latency = sync.server_to_local_instant_with_latency(1_605_200, 100_000);
+    let after = Instant::now();
+
+    assert!(at.is_some_and(|at| before + ahead <= at && at <= after + ahead));
+    let early = Duration::from_micros(399_995);
+    assert!(with_latency.is_some_and(|at| before + early <= at && at <= after + early));
 }

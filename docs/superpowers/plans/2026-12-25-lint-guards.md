@@ -643,7 +643,8 @@ fn decoded_samples_match_the_reference_conversion() -> Result<(), Box<dyn Error>
 
 #[test]
 fn full_scale_samples_saturate_at_the_integer_limits() -> Result<(), Box<dyn Error>> {
-    let packet = tone_packet(1.0)?;
+    // Twice full scale, so most of each cycle is clipped whatever the platform's float rounding.
+    let packet = tone_packet(2.0)?;
 
     let mut plain = opus_rs::OpusDecoder::new(48_000, CHANNELS)?;
     let mut floats = vec![0.0_f32; FRAME * CHANNELS];
@@ -651,10 +652,10 @@ fn full_scale_samples_saturate_at_the_integer_limits() -> Result<(), Box<dyn Err
     floats.truncate(frames * CHANNELS);
     let got = OpusDecoder::new(48_000, 2)?.decode(&packet)?;
 
-    // The codec overshoots full scale in both directions, so the clamp and the
-    // saturating conversion both run.
-    assert!(floats.iter().any(|sample| *sample >= 1.0));
-    assert!(floats.iter().any(|sample| *sample <= -1.0));
+    // The codec clips the tone to full scale, the values at which the
+    // conversion has to saturate.
+    assert!(floats.iter().filter(|sample| **sample >= 1.0).count() > 100);
+    assert!(floats.iter().filter(|sample| **sample <= -1.0).count() > 100);
     for (index, (got, float)) in got.iter().zip(&floats).enumerate() {
         let want = reference_value(*float);
         assert!(
@@ -1507,6 +1508,10 @@ python3 -B -m unittest discover -s crates/sendspin-proofs && RUSTUP_TOOLCHAIN=1.
 
 Expected: Clippy ends with `Finished`, then `587 passed 0 failed 2 ignored`, then `OK` and `Complete - 4 successfully verified harnesses, 0 failures, 4 total.`
 
-- [x] **Step 7: Commit and push**
+- [x] **Step 7: Fix what CI showed**
+
+The first version of the full-scale test used a tone at exactly full scale and relied on the codec overshooting it. That held on the development machine and not on the Linux runner, where no decoded sample reached 1.0. The test now drives the encoder at twice full scale, which the codec clips to exactly full scale for most of each cycle, and it requires more than 100 clipped samples of each sign.
+
+- [x] **Step 8: Commit and push**
 
 The fixes are three commits: the two tests with the hardened bounds, the proof runner, and the documents.

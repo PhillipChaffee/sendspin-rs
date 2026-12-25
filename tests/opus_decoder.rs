@@ -66,7 +66,8 @@ fn decoded_samples_match_the_reference_conversion() -> Result<(), Box<dyn Error>
 
 #[test]
 fn full_scale_samples_saturate_at_the_integer_limits() -> Result<(), Box<dyn Error>> {
-    let packet = tone_packet(1.0)?;
+    // Twice full scale, so most of each cycle is clipped whatever the platform's float rounding.
+    let packet = tone_packet(2.0)?;
 
     let mut plain = opus_rs::OpusDecoder::new(48_000, CHANNELS)?;
     let mut floats = vec![0.0_f32; FRAME * CHANNELS];
@@ -74,10 +75,10 @@ fn full_scale_samples_saturate_at_the_integer_limits() -> Result<(), Box<dyn Err
     floats.truncate(frames * CHANNELS);
     let got = OpusDecoder::new(48_000, 2)?.decode(&packet)?;
 
-    // The codec overshoots full scale in both directions, so the clamp and the
-    // saturating conversion both run.
-    assert!(floats.iter().any(|sample| *sample >= 1.0));
-    assert!(floats.iter().any(|sample| *sample <= -1.0));
+    // The codec clips the tone to full scale, the values at which the
+    // conversion has to saturate.
+    assert!(floats.iter().filter(|sample| **sample >= 1.0).count() > 100);
+    assert!(floats.iter().filter(|sample| **sample <= -1.0).count() > 100);
     for (index, (got, float)) in got.iter().zip(&floats).enumerate() {
         let want = reference_value(*float);
         assert!(

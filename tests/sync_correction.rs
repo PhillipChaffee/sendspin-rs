@@ -28,13 +28,6 @@ fn test_correction_insert() {
 }
 
 #[test]
-fn test_correction_reanchor() {
-    let planner = CorrectionPlanner::new();
-    let schedule = planner.plan(600_000, 48_000, false);
-    assert!(schedule.reanchor);
-}
-
-#[test]
 fn plan_rounds_the_interval_to_the_nearest_frame() {
     let planner = CorrectionPlanner::new();
     // The 2 s target gives 2_000_000 / 3_000 = 666.67 frames between corrections.
@@ -64,7 +57,7 @@ fn plan_caps_the_rate_at_the_speed_limit() {
 }
 
 #[test]
-fn plan_reanchors_from_exactly_the_soft_limit() {
+fn plan_reanchors_from_the_soft_limit_up() {
     let planner = CorrectionPlanner::new();
     for sign in [1, -1] {
         let below = planner.plan(sign * 35_999, 48_000, false);
@@ -73,8 +66,13 @@ fn plan_reanchors_from_exactly_the_soft_limit() {
             below.drop_every_n_frames.max(below.insert_every_n_frames),
             222
         );
-        let at = planner.plan(sign * 36_000, 48_000, false);
-        assert!(at.reanchor);
-        assert_eq!((at.drop_every_n_frames, at.insert_every_n_frames), (0, 0));
+        for error_us in [36_000, 600_000, i64::MAX] {
+            let schedule = planner.plan(sign * error_us, 48_000, false);
+            assert!(schedule.reanchor, "{error_us}");
+            assert_eq!(
+                (schedule.drop_every_n_frames, schedule.insert_every_n_frames),
+                (0, 0)
+            );
+        }
     }
 }

@@ -1,4 +1,4 @@
-//! Guards for the 24-bit sample conversion, checked over every input.
+//! The 24-bit sample conversion, checked over every input.
 
 use super::Conversion;
 

@@ -3,6 +3,7 @@
 use sendspin::audio::decode::{Decoder, OpusDecoder};
 use std::error::Error;
 use std::f32::consts::TAU;
+use std::sync::Arc;
 
 const FRAME: usize = 960;
 const CHANNELS: usize = 2;
@@ -32,24 +33,43 @@ fn reference_value(sample: f32) -> f64 {
         .clamp(f64::from(i32::MIN), f64::from(i32::MAX))
 }
 
+/// One packet decoded twice: by the codec to floats, and by the SDK decoder to samples.
+struct Decoded {
+    floats: Vec<f32>,
+    samples: Arc<[i32]>,
+}
+
+impl Decoded {
+    fn of(packet: &[u8]) -> Result<Self, Box<dyn Error>> {
+        let mut plain = opus_rs::OpusDecoder::new(48_000, CHANNELS)?;
+        let mut floats = vec![0.0_f32; FRAME * CHANNELS];
+        let frames = plain.decode(packet, FRAME, &mut floats)?;
+        floats.truncate(frames * CHANNELS);
+        let samples = OpusDecoder::new(48_000, 2)?.decode(packet)?;
+        Ok(Self { floats, samples })
+    }
+
+    fn assert_matches_reference(&self) {
+        assert_eq!(self.samples.len(), self.floats.len());
+        for (index, (got, float)) in self.samples.iter().zip(&self.floats).enumerate() {
+            let want = reference_value(*float);
+            assert!(
+                (f64::from(*got) - want).abs() < 0.5,
+                "sample {index}: {got} is not {want}"
+            );
+        }
+    }
+}
+
 #[test]
 fn decoded_samples_match_the_reference_conversion() -> Result<(), Box<dyn Error>> {
     let packet = tone_packet(0.5)?;
 
-    let mut plain = opus_rs::OpusDecoder::new(48_000, CHANNELS)?;
-    let mut floats = vec![0.0_f32; FRAME * CHANNELS];
-    let frames = plain.decode(&packet, FRAME, &mut floats)?;
-    floats.truncate(frames * CHANNELS);
-    let got = OpusDecoder::new(48_000, 2)?.decode(&packet)?;
+    let decoded = Decoded::of(&packet)?;
+    let (floats, got) = (&decoded.floats, &decoded.samples);
 
     assert_eq!(got.len(), FRAME * CHANNELS);
-    for (index, (got, float)) in got.iter().zip(&floats).enumerate() {
-        let want = reference_value(*float);
-        assert!(
-            (f64::from(*got) - want).abs() < 0.5,
-            "sample {index}: {got} is not {want}"
-        );
-    }
+    decoded.assert_matches_reference();
     // The tone is really there, with both signs and a sensible peak, and the
     // quiet channel has samples that rounding and truncation treat differently.
     let peak = floats
@@ -69,23 +89,14 @@ fn full_scale_samples_saturate_at_the_integer_limits() -> Result<(), Box<dyn Err
     // Twice full scale, so most of each cycle is clipped whatever the platform's float rounding.
     let packet = tone_packet(2.0)?;
 
-    let mut plain = opus_rs::OpusDecoder::new(48_000, CHANNELS)?;
-    let mut floats = vec![0.0_f32; FRAME * CHANNELS];
-    let frames = plain.decode(&packet, FRAME, &mut floats)?;
-    floats.truncate(frames * CHANNELS);
-    let got = OpusDecoder::new(48_000, 2)?.decode(&packet)?;
+    let decoded = Decoded::of(&packet)?;
+    let (floats, got) = (&decoded.floats, &decoded.samples);
 
     // The codec clips the tone to full scale, the values at which the
     // conversion has to saturate.
     assert!(floats.iter().filter(|sample| **sample >= 1.0).count() > 100);
     assert!(floats.iter().filter(|sample| **sample <= -1.0).count() > 100);
-    for (index, (got, float)) in got.iter().zip(&floats).enumerate() {
-        let want = reference_value(*float);
-        assert!(
-            (f64::from(*got) - want).abs() < 0.5,
-            "sample {index}: {got} is not {want}"
-        );
-    }
+    decoded.assert_matches_reference();
     assert!(got.contains(&i32::MAX) && got.contains(&i32::MIN));
     Ok(())
 }

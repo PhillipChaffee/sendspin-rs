@@ -52,7 +52,7 @@ bar one in the wrapper around it.
 - Fixing a lint finding or a defect. Both belong to later steps.
 - Raising coverage toward the 95% target. That is part of step 2.
 - Loom, Miri and Proptest. Step 3.
-- Changing how shipped code behaves or what it depends on.
+- Changing how shipped code behaves or what the library depends on.
 
 ## Decisions
 
@@ -66,7 +66,7 @@ bar one in the wrapper around it.
 | `AudioFormat::duration_us` | The round-to-nearest term is untested | A sweep against wide integer arithmetic in `tests/audio_format.rs` |
 | `OpusDecoder::decode` | Scale, sign and rounding of the float to integer step are untested. The only test decodes silence | A sample-by-sample comparison with an independent conversion in `tests/opus_decoder.rs` |
 | 24-bit sample conversion | No gap in the mutants, but the lint fix will rewrite the sign extension | A test over all 16,777,216 values in `src/audio/decode/pcm/guards.rs` |
-| Overflow, the speed limit, the reanchor threshold, the gain ramp | Tests can only sample these | Four Kani proofs in `.github/fork/kani-audio/` |
+| Overflow, the speed limit, the reanchor threshold, the gain ramp | Tests can only sample these | Four Kani proofs in `crates/sendspin-proofs/` |
 
 Randomised tests turned out to be unnecessary for this step. Where the input
 space is small enough the tests cover all of it, and where it is not Kani
@@ -91,17 +91,36 @@ The two that did not finish are covered by ordinary tests with exact values.
 
 Tests go in their own files. Tests of public behaviour go in `tests/`. Tests
 of crate-private functions go in `src/<module>/guards.rs`, pulled in by a
-two-line `#[cfg(test)] mod guards;` in the module. Those two-line hooks, in
-`sync_correction.rs` and `pcm.rs`, are the only edits to shipped files.
+test-only `mod guards;` in the module. Those hooks, in `sync_correction.rs`
+and `pcm.rs`, are the only edits to shipped files.
 
 ### Where the proofs live
 
-A new crate at `.github/fork/kani-audio/`, built the same way as the clock
-burst proofs in the open pull request for issue 21. It compiles the
-production files by path, has its own runner that rejects partial or vacuous
-results, a `spec.lock` digest of the proof contracts, and an opt-in CI job.
-It is a separate directory so it does not collide with that pull request. The
-two runners can be merged once both are on main.
+In `crates/sendspin-proofs/`, an ordinary crate in the repository's Cargo
+workspace. The root package becomes the workspace root and stays the default
+member, so plain `cargo build` and `cargo test` behave as before. In an
+ordinary build the proof crate is empty. Under Kani it compiles three
+production files by path, because the proofs need functions the library does
+not export. It has a runner that rejects partial or vacuous results, a
+`spec.lock` digest of the proof contracts, and an opt-in CI job.
+
+Three things follow from making it a workspace member, each checked in a
+scratch copy.
+
+- `cargo fmt` now reads the library files a second time through the proof
+  crate, so the hook in `sync_correction.rs` names its file with `#[path]`.
+- The crate's one dependency, `log`, is declared for Kani builds only, so an
+  ordinary build has no unused dependency.
+- `cargo package` leaves the crate out of the published library.
+
+### The fork-only folder is gone
+
+`.github/fork/` and its workflow held a check that ran full-lint from outside
+the crate, so the fork could stay close to upstream. That is no longer the
+aim. Both were removed in the commit `ci: remove the fork-only quality check`.
+Step 2 adopts full-lint directly. The
+clock burst proofs in the open pull request for issue 21 still target that
+folder, and should move into `crates/sendspin-proofs/` when that work lands.
 
 ### Every guard must be seen to fail
 
@@ -140,11 +159,11 @@ These are not fixed here. Each wants its own issue.
 
 Defaults are chosen. Say so if any should change.
 
-1. In-crate guard tests use `src/<module>/guards.rs` behind a two-line hook.
+1. In-crate guard tests use `src/<module>/guards.rs` behind a test-only hook.
    The alternative keeps shipped files untouched but hides those tests from
    coverage and mutation testing.
-2. The proof crate is separate from the open clock-burst pull requests rather
-   than stacked on them.
+2. One proof crate, `sendspin-proofs`, for all Kani proofs, not one crate
+   per topic.
 3. Commits are authored in the repository owner's name with no agent
    attribution.
 

@@ -4,23 +4,23 @@
 
 **Goal:** Before any lint fix, every risky line in shipped code is pinned by a test or proof that fails when the line's behaviour changes, or is listed as an accepted gap.
 
-**Architecture:** Three kinds of guard. Tests of public behaviour go in `tests/`. Tests of crate-private functions go in `src/<module>/guards.rs` behind a two-line `#[cfg(test)] mod guards;`. Properties that must hold for every input go in an opt-in Kani crate at `.github/fork/kani-audio/` that compiles three production files by path. Each guard is kept only after a planted fault makes it fail.
+**Architecture:** Three kinds of guard. Tests of public behaviour go in `tests/`. Tests of crate-private functions go in `src/<module>/guards.rs` behind a two-line `#[cfg(test)] mod guards;`. Properties that must hold for every input go in `crates/sendspin-proofs/`, an ordinary workspace crate of opt-in Kani proofs that compiles three production files by path. Each guard is kept only after a planted fault makes it fail.
 
-**Tech Stack:** Rust 1.98.0, `cargo test`, cargo-mutants 27.1.0, Kani 0.69.0 with CBMC 6.11.0, Python 3.11+ for the proof runner, the fork check in `.github/fork/check.py` with full-lint at `8b2d924`.
+**Tech Stack:** Rust 1.98.0, `cargo test`, cargo-mutants 27.1.0, Kani 0.69.0 with CBMC 6.11.0, Python 3.11+ for the proof runner.
 
 **Spec:** `docs/superpowers/specs/2026-12-25-lint-guards-design.md`
 
 ## Global Constraints
 
-- Shipped behaviour does not change. The only edits to existing files under `src/` are the two `#[cfg(test)] mod guards;` hooks in Tasks 2 and 6.
+- Shipped behaviour does not change. The only edits to existing files under `src/` are the two test-only `mod guards` hooks in Tasks 2 and 6.
 - Every test in this plan pins behaviour that exists today, so it passes on its first run. The red step is the planted fault. A guard that no planted fault can fail is not committed. Stop and report instead.
 - Tests live in their own files, never beside the code they test.
-- New lines pass the fork check in changed-line mode. In practice that means no `unwrap`, `expect` or `panic!`, no `as` casts, a `//!` line at the top of each new test file, and comments that end in a full stop.
-- The root `Cargo.toml` and `Cargo.lock` do not change. The proof crate has its own manifest and lock file.
+- New lines are written to pass full-lint, which step 2 turns on for the whole tree. In practice that means no `unwrap`, `expect` or `panic!`, no `as` casts, a `//!` line at the top of each new test file, and comments that end in a full stop. This code passed the old fork check with zero findings before that check was removed.
+- The library gains no dependency. The root `Cargo.toml` changes only in Task 7, by a `[workspace]` table that lists the proof crate.
 - Search with `rg`, not `grep` or `find`.
 - Work on branch `phillip/wonderful-lovelace-5dsotd`. Do not open a pull request.
 - Commit as the repository owner, with no agent attribution and no trailers. This machine's git identity is not the owner's, so every commit step copies the identity from the fork's own history with `git -c user.name=... -c user.email=...` as written in the step.
-- Everything below was run in a scratch copy of commit `d9207fe`. Line numbers refer to that commit. If a command's output differs from the expected output, stop and report rather than adjust the test.
+- Everything below was run in a scratch copy of commit `d9207fe`. Line numbers refer to that commit, and no commit since has touched `src/`. If a command's output differs from the expected output, stop and report rather than adjust the test.
 
 ## Review Focus
 
@@ -39,47 +39,43 @@ Five ways these guards could be weaker than they look. Each is pinned by a test 
 | `docs/superpowers/specs/2026-12-25-lint-guards-design.md` | Commit | The design this plan implements |
 | `docs/superpowers/plans/2026-12-25-lint-guards.md` | Commit | This plan |
 | `tests/sync_correction.rs` | Modify | Three planner tests through the public API |
-| `src/audio/sync_correction.rs` | Modify, 2 lines | The `guards` hook |
+| `src/audio/sync_correction.rs` | Modify, 4 lines | The `guards` hook |
 | `src/audio/sync_correction/guards.rs` | Create | Four tests of crate-private planner and filter functions |
 | `tests/raw_clock.rs` | Modify | Four clock bridge tests |
 | `tests/audio_format.rs` | Create | Three frame duration tests |
 | `tests/opus_decoder.rs` | Create | One Opus conversion test |
 | `src/audio/decode/pcm.rs` | Modify, 2 lines | The `guards` hook |
 | `src/audio/decode/pcm/guards.rs` | Create | One test over every 24-bit value |
-| `.github/fork/kani-audio/` | Create | `Cargo.toml`, `Cargo.lock`, `.gitignore`, `proofs.rs`, `verify.py`, `test_verify.py`, `spec.lock`, `README.md` |
-| `.github/workflows/kani-audio.yml` | Create | The opt-in CI job |
+| `Cargo.toml` | Modify, 3 lines | A `[workspace]` table with one member |
+| `crates/sendspin-proofs/` | Create | `Cargo.toml`, `src/lib.rs`, `verify.py`, `test_verify.py`, `spec.lock`, `README.md` |
+| `.github/workflows/kani.yml` | Create | The opt-in CI job |
 
 ---
 
-### Task 0: Commit the design and the plan
+### Task 0: Housekeeping
 
 **Files:**
-- Commit: `docs/superpowers/specs/2026-12-25-lint-guards-design.md`
-- Commit: `docs/superpowers/plans/2026-12-25-lint-guards.md`
+- None changed.
 
 **Interfaces:**
 - Consumes: nothing.
 - Produces: a clean working tree for the tasks that follow.
 
-- [x] **Step 1: Confirm the starting point**
+- [x] **Step 1: Commit the design and this plan**
+
+Done when the plan was written.
+
+- [x] **Step 2: Remove the fork-only quality check**
+
+Done in the commit `ci: remove the fork-only quality check`. It deleted `.github/fork/` and `.github/workflows/fork-quality.yml`. The repository's own workflows for formatting, Clippy, documentation and tests remain.
+
+- [ ] **Step 3: Confirm the starting point**
 
 ```bash
-git -C /home/user/sendspin-rs rev-parse --short HEAD && git -C /home/user/sendspin-rs branch --show-current && git -C /home/user/sendspin-rs status --short
+git branch --show-current && git status --short && ls .github
 ```
 
-Expected: `d9207fe`, then `phillip/wonderful-lovelace-5dsotd`, then only the `docs/superpowers/` directory as untracked.
-
-Done. Both documents were committed as `0e1d402` and pushed when the plan was written, so the tasks below start from a clean tree at that commit.
-
-- [x] **Step 2: Commit**
-
-```bash
-git add docs/superpowers
-```
-
-```bash
-git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -1 --format=%ae d9207fe)" commit -m "docs: add the lint guards design and plan"
-```
+Expected: `phillip/wonderful-lovelace-5dsotd`, no status lines, then `workflows`.
 
 ---
 
@@ -186,7 +182,7 @@ git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -
 ### Task 2: Guards for the crate-private planner and filter functions
 
 **Files:**
-- Modify: `src/audio/sync_correction.rs` (two lines before the existing `#[cfg(test)] mod tests`)
+- Modify: `src/audio/sync_correction.rs` (four lines before the existing `#[cfg(test)] mod tests`)
 - Create: `src/audio/sync_correction/guards.rs`
 
 **Interfaces:**
@@ -198,9 +194,13 @@ git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -
 Insert these lines, followed by a blank line, directly above the existing `#[cfg(test)]` that precedes `mod tests {` near the end of the file.
 
 ```rust
+// The explicit path lets crates/sendspin-proofs, which compiles this file by path, be formatted.
 #[cfg(test)]
+#[path = "sync_correction/guards.rs"]
 mod guards;
 ```
+
+The `#[path]` line is needed. Task 7's crate loads this file by path, and without it `cargo fmt` looks for `guards.rs` in the wrong directory and fails.
 
 - [ ] **Step 2: Create `src/audio/sync_correction/guards.rs`**
 
@@ -740,20 +740,19 @@ git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -
 
 ---
 
-### Task 7: The Kani proof crate and its runner
+### Task 7: The proof crate and its runner
 
 **Files:**
-- Create: `.github/fork/kani-audio/Cargo.toml`
-- Create: `.github/fork/kani-audio/Cargo.lock`
-- Create: `.github/fork/kani-audio/.gitignore`
-- Create: `.github/fork/kani-audio/proofs.rs`
-- Create: `.github/fork/kani-audio/verify.py`
-- Create: `.github/fork/kani-audio/test_verify.py`
-- Create: `.github/fork/kani-audio/spec.lock`
+- Modify: `Cargo.toml` (a `[workspace]` table above `[profile.release]`)
+- Create: `crates/sendspin-proofs/Cargo.toml`
+- Create: `crates/sendspin-proofs/src/lib.rs`
+- Create: `crates/sendspin-proofs/verify.py`
+- Create: `crates/sendspin-proofs/test_verify.py`
+- Create: `crates/sendspin-proofs/spec.lock`
 
 **Interfaces:**
-- Consumes: `src/audio/gain.rs` (`GainRamp::new(sample_rate: u32, initial_gain: f32)`, `GainRamp::advance(&mut self, frames: usize, target: f32)`), `src/audio/sync_correction.rs` (`CorrectionPlanner::new()`, `plan`, `max_soft_correction_us`, `SOFT_CORRECTION_BUDGET`), `src/audio/types.rs` (`AudioFormat`, `Codec::Pcm`, `duration_us`), each compiled by path. Kani 0.69.0 installed as described in Step 1.
-- Produces: harnesses `duration_never_overflows`, `plan_never_exceeds_the_speed_limit`, `soft_limit_is_thirty_six_milliseconds`, `ramp_never_panics`, and the runner `python3 -B .github/fork/kani-audio/verify.py`, which Task 8 documents and Task 9 runs.
+- Consumes: `src/audio/gain.rs` (`GainRamp::new(sample_rate: u32, initial_gain: f32)`, `GainRamp::advance(&mut self, frames: usize, target: f32)`), `src/audio/sync_correction.rs` (`CorrectionPlanner::new()`, `plan`, `max_soft_correction_us`, `SOFT_CORRECTION_BUDGET`), `src/audio/types.rs` (`AudioFormat`, `Codec::Pcm`, `duration_us`), each compiled by path. The explicit `#[path]` on the hook from Task 2. Kani 0.69.0 installed as described in Step 1.
+- Produces: workspace member `sendspin-proofs` with harnesses `duration_never_overflows`, `plan_never_exceeds_the_speed_limit`, `soft_limit_is_thirty_six_milliseconds`, `ramp_never_panics`, and the runner `python3 -B crates/sendspin-proofs/verify.py`, which Task 8 documents and Task 9 runs.
 
 - [ ] **Step 1: Check the verifier is installed**
 
@@ -769,35 +768,42 @@ cargo +1.98.0 install --locked kani-verifier --version 0.69.0
 cargo +1.98.0 kani setup
 ```
 
-- [ ] **Step 2: Create `.github/fork/kani-audio/Cargo.toml`**
+- [ ] **Step 2: Make the repository a workspace**
+
+In the root `Cargo.toml`, insert these lines and a blank line directly above `[profile.release]`.
+
+```toml
+[workspace]
+members = ["crates/sendspin-proofs"]
+```
+
+The root package stays the default member, so plain `cargo build` and `cargo test` behave as before.
+
+- [ ] **Step 3: Create `crates/sendspin-proofs/Cargo.toml`**
 
 ```toml
 [package]
-name = "sendspin-audio-proofs"
+name = "sendspin-proofs"
 version = "0.0.0"
 edition = "2021"
 publish = false
 
-[lib]
-path = "proofs.rs"
-
-[dependencies]
+# The SDK's gain module logs. An ordinary build of this crate is empty and needs nothing.
+[target.'cfg(kani)'.dependencies]
 log = "0.4"
 
 [lints.rust]
 unexpected_cfgs = { level = "deny", check-cfg = ['cfg(kani)'] }
+
+# cargo-shear does not follow the `#[path]` modules to the SDK file that uses `log`.
+[package.metadata.cargo-shear]
+ignored = ["log"]
 ```
 
-- [ ] **Step 3: Create `.github/fork/kani-audio/.gitignore`**
-
-```text
-/target/
-```
-
-- [ ] **Step 4: Create `.github/fork/kani-audio/proofs.rs`**
+- [ ] **Step 4: Create `crates/sendspin-proofs/src/lib.rs`**
 
 ```rust
-//! Audio arithmetic obligations. The SDK and this crate compile the same source files.
+//! Kani proofs of the SDK's audio arithmetic. This crate compiles the SDK's own source files.
 #![cfg(kani)]
 #![forbid(unsafe_code)]
 #![allow(dead_code, reason = "the SDK modules hold more than these proofs call")]
@@ -877,28 +883,7 @@ fn ramp_never_panics() {
 }
 ```
 
-- [ ] **Step 5: Create `.github/fork/kani-audio/Cargo.lock`**
-
-```toml
-# This file is automatically @generated by Cargo.
-# It is not intended for manual editing.
-version = 4
-
-[[package]]
-name = "log"
-version = "0.4.35"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
-
-[[package]]
-name = "sendspin-audio-proofs"
-version = "0.0.0"
-dependencies = [
- "log",
-]
-```
-
-- [ ] **Step 6: Create `.github/fork/kani-audio/verify.py`**
+- [ ] **Step 5: Create `crates/sendspin-proofs/verify.py`**
 
 ```python
 """Run the audio proofs and reject missing, partial or vacuous reports."""
@@ -934,9 +919,9 @@ def contract_digest(source):
 
 
 def check_inputs():
-    source = (HERE / "proofs.rs").read_text()
+    source = (HERE / "src" / "lib.rs").read_text()
     lock = json.loads((HERE / "spec.lock").read_text())
-    if contract_digest(source) != lock["contract_asts"]["proofs.rs"]:
+    if contract_digest(source) != lock["contract_asts"]["src/lib.rs"]:
         raise ValueError("Proof contract changed. Review before updating spec.lock")
     for module in MODULES:
         if f'#[path = "../../../src/audio/{module}.rs"]\nmod {module};' not in source:
@@ -1018,7 +1003,7 @@ if __name__ == "__main__":
     main()
 ```
 
-- [ ] **Step 7: Create `.github/fork/kani-audio/test_verify.py`**
+- [ ] **Step 6: Create `crates/sendspin-proofs/test_verify.py`**
 
 ```python
 """Offline checks for incomplete proof results."""
@@ -1058,7 +1043,7 @@ class ProofReport(unittest.TestCase):
                 check_report(invalid)
 
     def test_weaker_contract_changes_the_digest(self):
-        source = (HERE / "proofs.rs").read_text()
+        source = (HERE / "src" / "lib.rs").read_text()
         for strong, weak in (
             ("schedule.drop_every_n_frames > 200", "schedule.drop_every_n_frames > 0"),
             ("kani::assume(num_samples <= 1 << 43)", "kani::assume(num_samples <= 1 << 20)"),
@@ -1068,7 +1053,7 @@ class ProofReport(unittest.TestCase):
             self.assertNotEqual(contract_digest(source), contract_digest(weakened))
 ```
 
-- [ ] **Step 8: Create `.github/fork/kani-audio/spec.lock`**
+- [ ] **Step 7: Create `crates/sendspin-proofs/spec.lock`**
 
 ```json
 {
@@ -1076,26 +1061,31 @@ class ProofReport(unittest.TestCase):
   "tla_files": {},
   "lean_files": {},
   "contract_asts": {
-    "proofs.rs": "646ea09746f9af958431b37985239a34a52a5dd83a9ceb90c2d9ea80b4f7f8e3"
+    "src/lib.rs": "646ea09746f9af958431b37985239a34a52a5dd83a9ceb90c2d9ea80b4f7f8e3"
   },
   "whitelisted_unsafe_files": []
 }
 ```
 
+- [ ] **Step 8: Check that ordinary builds are unaffected**
+
+Run: `cargo fmt --all -- --check && cargo clippy --workspace --all-targets --all-features -- -D warnings`
+Expected: no formatting output, and Clippy ends with `Finished` and no warning that names `sendspin-proofs`.
+
 - [ ] **Step 9: Run the runner's own tests**
 
-Run: `python3 -B -m unittest discover -s .github/fork/kani-audio`
-Expected: `Ran 3 tests` and `OK`. A digest mismatch here means `proofs.rs` was not typed exactly as written.
+Run: `python3 -B -m unittest discover -s crates/sendspin-proofs`
+Expected: `Ran 3 tests` and `OK`. A digest mismatch here means `src/lib.rs` was not typed exactly as written.
 
 - [ ] **Step 10: Run the proofs and see them pass**
 
-Run: `RUSTUP_TOOLCHAIN=1.98.0 python3 -B .github/fork/kani-audio/verify.py`
-Expected: four `VERIFICATION:- SUCCESSFUL` lines, then `Complete - 4 successfully verified harnesses, 0 failures, 4 total.` The measured run took 21 seconds on a warm build. The first build takes a few minutes longer.
+Run: `RUSTUP_TOOLCHAIN=1.98.0 python3 -B crates/sendspin-proofs/verify.py`
+Expected: four `VERIFICATION:- SUCCESSFUL` lines, then `Complete - 4 successfully verified harnesses, 0 failures, 4 total.` The measured run took 24 seconds on a warm build. The first build takes a few minutes longer.
 
 - [ ] **Step 11: Stage the files**
 
 ```bash
-git add .github/fork/kani-audio
+git add Cargo.toml crates/sendspin-proofs
 ```
 
 - [ ] **Step 12: Plant each fault and see the proof fail**
@@ -1103,7 +1093,7 @@ git add .github/fork/kani-audio
 The command for each row is the one below with the harness name filled in.
 
 ```bash
-cargo +1.98.0 kani --manifest-path .github/fork/kani-audio/Cargo.toml --output-format regular --exact --harness <harness>
+cargo +1.98.0 kani -p sendspin-proofs --output-format regular --exact --harness <harness>
 ```
 
 | Change | Harness | Expected |
@@ -1132,23 +1122,23 @@ git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -
 ### Task 8: Proof documentation and the opt-in CI job
 
 **Files:**
-- Create: `.github/fork/kani-audio/README.md`
-- Create: `.github/workflows/kani-audio.yml`
+- Create: `crates/sendspin-proofs/README.md`
+- Create: `.github/workflows/kani.yml`
 
 **Interfaces:**
 - Consumes: the four harness names, the seven witnesses and the runner from Task 7.
 - Produces: nothing later tasks call.
 
-- [ ] **Step 1: Create `.github/fork/kani-audio/README.md`**
+- [ ] **Step 1: Create `crates/sendspin-proofs/README.md`**
 
 ```markdown
-# Audio arithmetic verification
+# Sendspin proofs
 
-This opt-in suite checks arithmetic in the audio path for every input in a
-stated range, where ordinary tests can only sample. The [proof crate](proofs.rs)
-compiles three SDK files by path: [gain.rs](../../../src/audio/gain.rs),
-[sync_correction.rs](../../../src/audio/sync_correction.rs) and
-[types.rs](../../../src/audio/types.rs). Ordinary SDK builds and tests need
+This crate holds opt-in Kani proofs. They check arithmetic in the audio path for every input in a
+stated range, where ordinary tests can only sample. The [proofs](src/lib.rs) compile three SDK files by path:
+[gain.rs](../../src/audio/gain.rs),
+[sync_correction.rs](../../src/audio/sync_correction.rs) and
+[types.rs](../../src/audio/types.rs). In an ordinary build the crate is empty. Ordinary SDK builds and tests need
 no verifier.
 
 ## Run from the SDK checkout
@@ -1161,23 +1151,22 @@ CBMC 6.11.0. Kani setup installs the matching beta-2026-12-22 compiler.
 rustup toolchain install 1.98.0 --profile minimal
 cargo +1.98.0 install --locked kani-verifier --version 0.69.0
 cargo +1.98.0 kani setup
-python3 -B -m unittest discover -s .github/fork/kani-audio
-python3 -B .github/fork/kani-audio/verify.py
+python3 -B -m unittest discover -s crates/sendspin-proofs
+python3 -B crates/sendspin-proofs/verify.py
 ~~~
 
 The runner requires Python 3.11+, the pinned verifier, exactly four successful
 harnesses and all seven reachability witnesses. A nonzero exit, a 600-second
 timeout, an incomplete report or a missing witness fails the run. The
-[fork job](../../workflows/kani-audio.yml) has a 15-minute total budget
-including installation. Use manual dispatch, or check the **Run Kani audio
-proofs** box in a same-fork PR description. Use `- [x] Run Kani audio proofs`
-as the complete line.
+[Kani proofs job](../../.github/workflows/kani.yml) has a 15-minute total budget
+including installation. Use manual dispatch, or check the **Run Kani proofs** box in a pull
+request description. Use `- [x] Run Kani proofs` as the complete line.
 
 To inspect one result or obtain a concrete input on failure, run the following
 from the checkout. Substitute the harness name from the table as needed.
 
 ~~~sh
-cargo kani --manifest-path .github/fork/kani-audio/Cargo.toml --exact --harness duration_never_overflows -Z concrete-playback --concrete-playback print
+cargo kani -p sendspin-proofs --exact --harness duration_never_overflows -Z concrete-playback --concrete-playback print
 ~~~
 
 ## Scope and evidence
@@ -1233,7 +1222,7 @@ subsequent runs.
    and their model of floating-point arithmetic, plus the three assumptions
    above. The proof crate forbids unsafe code.
 
-Maintenance is one proof crate, a small report checker and one optional CI
+Maintenance is this crate, a small report checker and one optional CI
 job. Changes to an SDK module location, the Kani version or the report format
 require review. The `spec.lock` digest covers the four normalized proof
 functions, including their assumptions. Review the assertions, bounds and
@@ -1243,10 +1232,10 @@ witnesses before updating the digest with `contract_digest` in
 
 Write the two `~~~` blocks above as ordinary triple-backtick fences in the file. They are shown with tildes here only so they nest inside this plan.
 
-- [ ] **Step 2: Create `.github/workflows/kani-audio.yml`**
+- [ ] **Step 2: Create `.github/workflows/kani.yml`**
 
 ```yaml
-name: Kani audio proofs
+name: Kani proofs
 
 on:
   workflow_dispatch:
@@ -1257,12 +1246,11 @@ permissions:
   contents: read
 
 jobs:
-  audio:
+  proofs:
     if: >-
-      github.repository == 'PhillipChaffee/sendspin-rs' &&
-      (github.event_name == 'workflow_dispatch' ||
-        (github.event.pull_request.head.repo.full_name == github.repository &&
-         contains(github.event.pull_request.body, '[x] Run Kani audio proofs')))
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       contains(github.event.pull_request.body, '[x] Run Kani proofs'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -1279,25 +1267,25 @@ jobs:
           cargo install --locked kani-verifier --version 0.69.0
           cargo kani setup
           cargo kani --version
-      - name: Check the runner and prove the audio arithmetic
+      - name: Check the runner and run the proofs
         run: |
-          python3 -B -m unittest discover -s .github/fork/kani-audio
-          python3 -B .github/fork/kani-audio/verify.py
+          python3 -B -m unittest discover -s crates/sendspin-proofs
+          python3 -B crates/sendspin-proofs/verify.py
 ```
 
 - [ ] **Step 3: Check both files**
 
-Run: `typos .github/fork/kani-audio .github/workflows/kani-audio.yml && python3 -c "import yaml,sys; yaml.safe_load(open('.github/workflows/kani-audio.yml')); print('yaml ok')"`
-Expected: no typo output, then `yaml ok`.
+Run: `typos crates/sendspin-proofs .github/workflows/kani.yml && actionlint .github/workflows/kani.yml && echo checked`
+Expected: `checked` and nothing else.
 
 - [ ] **Step 4: Commit**
 
 ```bash
-git add .github/fork/kani-audio/README.md .github/workflows/kani-audio.yml
+git add crates/sendspin-proofs/README.md .github/workflows/kani.yml
 ```
 
 ```bash
-git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -1 --format=%ae d9207fe)" commit -m "ci: add the opt-in Kani audio proof job and its scope notes"
+git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -1 --format=%ae d9207fe)" commit -m "ci: add the opt-in Kani proofs job and its scope notes"
 ```
 
 ---
@@ -1311,14 +1299,14 @@ git -c user.name="$(git log -1 --format=%an d9207fe)" -c user.email="$(git log -
 - Consumes: every guard from Tasks 1 to 7.
 - Produces: the evidence that step 1 is done.
 
-- [ ] **Step 1: Format check**
+- [ ] **Step 1: The repository's own formatting and Clippy gates**
 
-Run: `cargo fmt --all -- --check`
-Expected: no output.
+Run: `cargo fmt --all -- --check && cargo clippy --workspace --all-targets --all-features -- -D warnings`
+Expected: no formatting output, and Clippy ends with `Finished`.
 
 - [ ] **Step 2: Whole test suite**
 
-Run: `cargo test --all-features 2>&1 | rg "^test result" | awk '{p+=$4; f+=$6; i+=$8} END {print p, "passed", f, "failed", i, "ignored"}'`
+Run: `cargo test --workspace --all-features 2>&1 | rg "^test result" | awk '{p+=$4; f+=$6; i+=$8} END {print p, "passed", f, "failed", i, "ignored"}'`
 Expected: `585 passed 0 failed 2 ignored`
 
 - [ ] **Step 3: Re-run the mutants the old tests missed**
@@ -1356,25 +1344,20 @@ src/audio/decode/pcm.rs:141:17: replace | with ^ in <impl Conversion for i32>::f
 
 The measured run reported 36 caught, 8 missed and 1 that did not compile. One of the nine was reported as caught because `test_stalled_handshake_is_reaped_and_frees_slot`, an existing timing test, failed on a busy machine. Any other mutant in `missed.txt` is a gap. Stop and report it.
 
-- [ ] **Step 4: Fork check on the changed lines**
+- [ ] **Step 4: Proofs**
 
-```bash
-git worktree add --detach ../lint-guards-base d9207fe
-python3 -Bu .github/fork/check.py ../full-lint --base ../lint-guards-base
-git worktree remove ../lint-guards-base
-```
-
-Expected: the last line is `Blocking findings: 0`, and the coverage line reads `Executable lines in scope: 39/39 (100.00%)`.
-
-- [ ] **Step 5: Proofs**
-
-Run: `python3 -B -m unittest discover -s .github/fork/kani-audio && RUSTUP_TOOLCHAIN=1.98.0 python3 -B .github/fork/kani-audio/verify.py`
+Run: `python3 -B -m unittest discover -s crates/sendspin-proofs && RUSTUP_TOOLCHAIN=1.98.0 python3 -B crates/sendspin-proofs/verify.py`
 Expected: `OK`, then `Complete - 4 successfully verified harnesses, 0 failures, 4 total.`
 
-- [ ] **Step 6: Confirm shipped code is untouched**
+- [ ] **Step 5: Confirm shipped code is untouched**
 
 Run: `git diff --stat d9207fe -- src ':!src/audio/sync_correction/guards.rs' ':!src/audio/decode/pcm/guards.rs'`
-Expected: exactly two files, `src/audio/decode/pcm.rs` and `src/audio/sync_correction.rs`, with 3 insertions each and no deletions.
+Expected: exactly two files, `src/audio/decode/pcm.rs` with 3 insertions and `src/audio/sync_correction.rs` with 5, and no deletions.
+
+- [ ] **Step 6: Confirm the published package is unchanged**
+
+Run: `cargo package --list --allow-dirty | rg "^crates" | wc -l`
+Expected: `0`. The proof crate is not shipped inside the library.
 
 - [ ] **Step 7: Push the branch**
 

@@ -1,0 +1,155 @@
+# Lint guards design
+
+Date 2026-12-25. Fork commit `d9207fe`. Status awaiting approval.
+
+## Why
+
+The fork will adopt the full-lint rules next. The whole-tree check reports
+2,377 blocking findings, and clearing them means editing most files by hand.
+Most of those edits cannot change behaviour (documentation, visibility,
+formatting). A small number sit on lines where a careless edit changes what a
+speaker plays. This step puts a guard on each of those lines first, so the
+lint work that follows fails loudly if it changes behaviour.
+
+This is step 1 of 3. Step 2 is the lint work. Step 3 is wider verification,
+including Loom for the concurrent code.
+
+## The risky spots
+
+Shipped code has 38 of them. Test code has none that matter here.
+
+| Kind | Count | Where |
+| --- | --- | --- |
+| Number conversions the lints flag | 26 | `audio/decode/opus.rs`, `audio/decode/pcm.rs`, `audio/gain.rs`, `audio/sync_correction.rs`, `audio/types.rs`, `sync/clock.rs`, `sync/raw_clock.rs` |
+| `expect` calls | 10 | `protocol/client_builder.rs`, `protocol/listener.rs`, `protocol/manager.rs`, `protocol/noise.rs`, `roles.rs` |
+| `unsafe` blocks | 2 | `sync/raw_clock.rs` |
+
+## What the existing tests already catch
+
+Measured, not assumed. Three checks ran against the existing test suite.
+
+| Check | Result |
+| --- | --- |
+| Line coverage of the 38 lines | 35 run. Not run are `manager.rs:462`, `raw_clock.rs:68` and `raw_clock.rs:134` |
+| cargo-mutants on and around the lines, 177 mutants | 146 caught, 23 missed, 8 did not compile |
+| Six rounding faults planted by hand, since cargo-mutants does not change casts | 2 caught, 4 missed |
+
+Of the 23 missed mutants, 14 are real gaps and 9 cannot change behaviour
+(listed under Accepted gaps). The clock filter in `sync/clock.rs` needs
+nothing new. All of its mutants and both of its rounding faults were caught,
+bar one in the wrapper around it.
+
+## Goals
+
+1. Every real gap above is closed by a test or proof that was seen to fail
+   when the fault is planted.
+2. Properties that must hold for every input, and that a test can only
+   sample, are proved with Kani where Kani finishes.
+3. Anything left unguarded is written down with the reason.
+
+## Not goals
+
+- Fixing a lint finding or a defect. Both belong to later steps.
+- Raising coverage toward the 95% target. That is part of step 2.
+- Loom, Miri and Proptest. Step 3.
+- Changing how shipped code behaves or what it depends on.
+
+## Decisions
+
+### One guard per gap, picked by what the measurements showed
+
+| Code | Gap | Guard |
+| --- | --- | --- |
+| `CorrectionPlanner::plan` | Interval rounding, the speed cap value and the exact reanchor threshold are untested | Exact-value tests in `tests/sync_correction.rs` |
+| `plan_within`, `max_soft_correction_us`, `SyncErrorFilter` | The deadline term, truncation of the soft cap and rounding of recorded corrections are untested. All three are crate-private | Exact-value tests in `src/audio/sync_correction/guards.rs` |
+| `Clock::micros_to_instant`, `Clock::instant_to_micros`, `ClockSync::server_to_local_instant` | Direction and size of the bridge are untested, and one branch never runs | Tests in `tests/raw_clock.rs` that bracket each result between two `Instant` readings |
+| `AudioFormat::duration_us` | The round-to-nearest term is untested | A sweep against wide integer arithmetic in `tests/audio_format.rs` |
+| `OpusDecoder::decode` | Scale, sign and rounding of the float to integer step are untested. The only test decodes silence | A sample-by-sample comparison with an independent conversion in `tests/opus_decoder.rs` |
+| 24-bit sample conversion | No gap in the mutants, but the lint fix will rewrite the sign extension | A test over all 16,777,216 values in `src/audio/decode/pcm/guards.rs` |
+| Overflow, the speed limit, the reanchor threshold, the gain ramp | Tests can only sample these | Four Kani proofs in `.github/fork/kani-audio/` |
+
+Randomised tests turned out to be unnecessary for this step. Where the input
+space is small enough the tests cover all of it, and where it is not Kani
+covers it.
+
+### Kani where it finishes, tests where it does not
+
+Trials on this machine with Kani 0.69.0.
+
+| Proof | Result |
+| --- | --- |
+| No overflow in `duration_us` up to 2^43 samples | Proved in 0.1 s |
+| The planner never exceeds the speed limit, for every error and sample rate | Proved in 16 s |
+| The reanchor threshold is exactly 36,000 microseconds | Proved in 0.04 s |
+| The gain ramp never overflows | Proved in 0.7 s |
+| `duration_us` rounds correctly for every 64-bit input | Did not finish in 600 s, with two solvers and three smaller bounds |
+| The gain applied to audio stays between 0 and 1 | Did not finish in 600 s once the per-sample loop was included |
+
+The two that did not finish are covered by ordinary tests with exact values.
+
+### Where the tests live
+
+Tests go in their own files. Tests of public behaviour go in `tests/`. Tests
+of crate-private functions go in `src/<module>/guards.rs`, pulled in by a
+two-line `#[cfg(test)] mod guards;` in the module. Those two-line hooks, in
+`sync_correction.rs` and `pcm.rs`, are the only edits to shipped files.
+
+### Where the proofs live
+
+A new crate at `.github/fork/kani-audio/`, built the same way as the clock
+burst proofs in the open pull request for issue 21. It compiles the
+production files by path, has its own runner that rejects partial or vacuous
+results, a `spec.lock` digest of the proof contracts, and an opt-in CI job.
+It is a separate directory so it does not collide with that pull request. The
+two runners can be merged once both are on main.
+
+### Every guard must be seen to fail
+
+A test that pins existing behaviour passes the first time it runs, so "write
+a failing test first" does not apply. Instead each task plants a named fault
+in a scratch edit, sees the new guard fail, and restores the file. A guard
+that cannot be made to fail is not committed.
+
+## Accepted gaps
+
+| Spot | Why it stays unguarded |
+| --- | --- |
+| `manager.rs:462` | Runs only when a server disconnects in the same instant another finishes its handshake. A test cannot force that ordering. The lint fix there is three lines and gets reviewed by eye |
+| `raw_clock.rs:134` and both `unsafe` blocks | The fallback runs only if the kernel rejects the raw monotonic clock. The full-lint rules forbid `unsafe`, so step 2 decides whether these blocks survive at all. Miri waits for that decision |
+| The other nine `expect` calls | Their success paths already run in existing tests. Their failure paths are states the surrounding code rules out |
+| Nine mutants | They cannot change behaviour. Six swap `\|` for `^` on bytes that share no bits. Two change `>` to `>=` where the value is never zero. One differs only for a gain that is not a number, which debug builds reject first |
+| Rounding of the Opus sample below one part in 2^31 across platforms | Guarded on the machine that runs the tests. The reference conversion is recomputed there, so the test does not depend on a stored value |
+
+## Found along the way
+
+These are not fixed here. Each wants its own issue.
+
+1. **Clock arithmetic overflows on hostile timestamps.** `max_error` and
+   `ClockSync::update` subtract the server's timestamps unchecked, and
+   `client.rs:932` passes `server/time` fields straight in. Kani finds the
+   overflow in under a second. A debug build panics and a release build wraps
+   to a wrong value. Within a century of microseconds the result is correct
+   (also proved).
+2. **`duration_us` overflows above 2^43 samples.** Not reachable. That
+   buffer would be 32 TiB.
+3. **One existing test is timing-sensitive.**
+   `test_stalled_handshake_is_reaped_and_frees_slot` failed once while the
+   machine was busy with the mutation run.
+
+## Open decisions
+
+Defaults are chosen. Say so if any should change.
+
+1. In-crate guard tests use `src/<module>/guards.rs` behind a two-line hook.
+   The alternative keeps shipped files untouched but hides those tests from
+   coverage and mutation testing.
+2. The proof crate is separate from the open clock-burst pull requests rather
+   than stacked on them.
+3. Commits are authored in the repository owner's name with no agent
+   attribution.
+
+## Left to the builder
+
+The exact test code, proof code, runner and fault list are in the plan at
+`docs/superpowers/plans/2026-12-25-lint-guards.md`. Everything in it was run
+in a scratch copy of `d9207fe` before the plan was written.

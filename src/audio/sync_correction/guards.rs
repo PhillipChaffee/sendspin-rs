@@ -22,6 +22,18 @@ fn target_sets_the_rate_when_time_is_long() {
 }
 
 #[test]
+fn speed_limit_sets_the_rate_when_no_time_is_left() {
+    let planner = CorrectionPlanner::new();
+    // The deadline rate is unbounded with no time left, so the 0.45% cap decides: 1 / 0.0045.
+    let schedule = planner.plan_within(2_500, 48_000, false, Duration::ZERO);
+    assert!(!schedule.reanchor);
+    assert_eq!(schedule.drop_every_n_frames, 222);
+    let schedule = planner.plan_within(-2_500, 48_000, false, Duration::ZERO);
+    assert!(!schedule.reanchor);
+    assert_eq!(schedule.insert_every_n_frames, 222);
+}
+
+#[test]
 fn soft_cap_truncates_toward_zero() {
     let planner = CorrectionPlanner::new();
     assert_eq!(

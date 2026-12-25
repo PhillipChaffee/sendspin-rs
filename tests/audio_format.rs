@@ -56,6 +56,8 @@ fn duration_matches_wide_arithmetic_for_every_short_buffer() {
     }
 }
 
+// Frame counts up to 2^40 need a 64-bit `usize`.
+#[cfg(target_pointer_width = "64")]
 #[test]
 fn duration_matches_wide_arithmetic_near_powers_of_two() {
     for sample_rate in RATES {

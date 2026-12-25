@@ -7,14 +7,14 @@ use std::f32::consts::TAU;
 const FRAME: usize = 960;
 const CHANNELS: usize = 2;
 
-/// A 20 ms stereo packet of a quiet 440 Hz tone, loud on the left and quieter on the right.
-fn tone_packet() -> Result<Vec<u8>, Box<dyn Error>> {
+/// A 20 ms stereo packet of a 440 Hz tone, `left` loud on the left and much quieter on the right.
+fn tone_packet(left: f32) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut encoder = opus_rs::OpusEncoder::new(48_000, CHANNELS, opus_rs::Application::Audio)?;
     encoder.bitrate_bps = 96_000;
     let mut pcm = Vec::with_capacity(FRAME * CHANNELS);
     let mut phase = 0.0_f32;
     for _ in 0..FRAME {
-        pcm.push(0.5 * phase.sin());
+        pcm.push(left * phase.sin());
         pcm.push(0.001 * phase.sin());
         phase += TAU * 440.0 / 48_000.0;
     }
@@ -34,7 +34,7 @@ fn reference_value(sample: f32) -> f64 {
 
 #[test]
 fn decoded_samples_match_the_reference_conversion() -> Result<(), Box<dyn Error>> {
-    let packet = tone_packet()?;
+    let packet = tone_packet(0.5)?;
 
     let mut plain = opus_rs::OpusDecoder::new(48_000, CHANNELS)?;
     let mut floats = vec![0.0_f32; FRAME * CHANNELS];
@@ -61,5 +61,30 @@ fn decoded_samples_match_the_reference_conversion() -> Result<(), Box<dyn Error>
         let scaled = f64::from(*sample) * 2_147_483_648.0;
         (scaled - scaled.trunc()).abs() >= 0.5
     }));
+    Ok(())
+}
+
+#[test]
+fn full_scale_samples_saturate_at_the_integer_limits() -> Result<(), Box<dyn Error>> {
+    let packet = tone_packet(1.0)?;
+
+    let mut plain = opus_rs::OpusDecoder::new(48_000, CHANNELS)?;
+    let mut floats = vec![0.0_f32; FRAME * CHANNELS];
+    let frames = plain.decode(&packet, FRAME, &mut floats)?;
+    floats.truncate(frames * CHANNELS);
+    let got = OpusDecoder::new(48_000, 2)?.decode(&packet)?;
+
+    // The codec overshoots full scale in both directions, so the clamp and the
+    // saturating conversion both run.
+    assert!(floats.iter().any(|sample| *sample >= 1.0));
+    assert!(floats.iter().any(|sample| *sample <= -1.0));
+    for (index, (got, float)) in got.iter().zip(&floats).enumerate() {
+        let want = reference_value(*float);
+        assert!(
+            (f64::from(*got) - want).abs() < 0.5,
+            "sample {index}: {got} is not {want}"
+        );
+    }
+    assert!(got.contains(&i32::MAX) && got.contains(&i32::MIN));
     Ok(())
 }

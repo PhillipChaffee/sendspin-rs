@@ -279,7 +279,7 @@ fn instant_to_micros_counts_a_future_instant_forward() {
     let elapsed = before.elapsed();
 
     assert!(got <= 1_000_000 + micros(ahead));
-    assert!(got >= 1_000_000 + micros(ahead.saturating_sub(elapsed)));
+    assert!(got >= 1_000_000 + micros(ahead) - micros(elapsed) - 1);
 }
 
 #[test]
@@ -293,7 +293,7 @@ fn instant_to_micros_counts_a_past_instant_backward() {
     let elapsed = before.elapsed();
 
     assert!(got.is_some_and(|micros_now| micros_now <= 1_000_000 - micros(behind)));
-    assert!(got.is_some_and(|micros_now| micros_now >= 1_000_000 - micros(behind + elapsed) - 1));
+    assert!(got.is_some_and(|micros_now| micros_now >= 1_000_000 - micros(behind + elapsed)));
 }
 
 #[test]

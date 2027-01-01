@@ -4,3 +4,5 @@ Cargo.lock
 *.swo
 .DS_Store
 temp/
+# Working plans and specs stay local.
+docs/superpowers/

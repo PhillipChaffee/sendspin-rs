@@ -5,7 +5,7 @@
 
 mod fake_device;
 
-use cpal::SizedSample;
+use cpal::{SizedSample, I24, U24};
 use fake_device::FakeDevice;
 use parking_lot::Mutex;
 use sendspin::audio::{AudioBuffer, AudioFormat, Codec, SyncedPlayer, SyncedPlayerConfig};
@@ -109,6 +109,8 @@ fn plays_only<S: SizedSample + PartialEq + Debug>(levels: &[S]) {
 #[test]
 fn full_scale_audio_reaches_the_device_intact() {
     std::thread::scope(|s| {
+        s.spawn(|| plays_only(&[0, 4_194_304, 8_388_607, -8_388_608].map(I24::new_unchecked)));
+        s.spawn(|| plays_only(&[1 << 23, 12_582_912, 16_777_215, 0].map(U24::new_unchecked)));
         s.spawn(|| plays_only::<i16>(&[0, 16_384, 32_767, -32_768]));
         s.spawn(|| plays_only::<f32>(&[0.0, 0.5, 1.0, -1.0]));
     });

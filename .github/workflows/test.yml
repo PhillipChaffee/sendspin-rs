@@ -46,3 +46,23 @@ jobs:
           echo "ALSA_CONFIG_PATH=$RUNNER_TEMP/asound.conf" >> "$GITHUB_ENV"
       - name: Run tests
         run: cargo test --workspace --all-features
+
+  # Many Raspberry Pi systems are 32-bit, where the C types behind the clock are narrower.
+  check-32-bit:
+    name: check (32-bit ARM)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+      - name: Install ALSA dev headers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-unknown-linux-gnueabihf
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+      - name: Check the library
+        env:
+          PKG_CONFIG_ALLOW_CROSS: 1
+        run: cargo check --lib --target armv7-unknown-linux-gnueabihf

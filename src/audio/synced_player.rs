@@ -1,6 +1,7 @@
 // ABOUTME: Synced audio player with drift correction
 // ABOUTME: Uses DAC callback timestamps to drop/insert frames for alignment
 
+use crate::audio::device_sample::to_device_sample;
 use crate::audio::gain::{GainControl, GainRamp};
 use crate::audio::sync_correction::{
     CorrectionPlanner, CorrectionSchedule, EngageGate, OutputDelaySettle, SyncErrorFilter,
@@ -1675,7 +1676,7 @@ impl SyncedPlayer {
                         }
 
                         for (dst, &sample) in data.iter_mut().zip(buffer.iter()) {
-                            *dst = <$sample>::from_sample(sample);
+                            *dst = to_device_sample(sample);
                         }
                     };
 

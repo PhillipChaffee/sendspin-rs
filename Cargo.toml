@@ -74,6 +74,9 @@ env_logger = "0.11"
 clap = { version = "4.6", features = ["derive"] }
 mdns-sd = "0.20"
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
 [profile.release]
 opt-level = 3
 lto = true

@@ -465,5 +465,8 @@ impl Default for OutputDelaySettle {
     }
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod tests;

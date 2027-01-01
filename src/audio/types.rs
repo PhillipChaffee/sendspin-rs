@@ -72,3 +72,6 @@ impl AudioBuffer {
         self.format.duration_us(self.samples.len())
     }
 }
+
+#[cfg(kani)]
+mod proofs;

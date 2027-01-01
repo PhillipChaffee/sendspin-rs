@@ -3,6 +3,7 @@
 
 /// Audio decoder implementations (PCM, Opus, FLAC)
 pub mod decode;
+mod device_sample;
 mod diagnostics;
 /// Lock-free volume/mute control
 pub mod gain;

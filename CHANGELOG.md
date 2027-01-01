@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking:** removed `ProtocolListener::tls` and the `secure_socket` example. Outgoing `wss://` connections still work with the `native-tls` feature.
 
+### Fixed
+
+- Full-scale samples no longer flip to the opposite extreme on 24-bit output devices, which was audible as a click.
+
 ## [0.4.0](https://github.com/Sendspin/sendspin-rs/compare/v0.3.8...v0.4.0) - 2026-11-23
 
 ### Added

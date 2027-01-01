@@ -16,5 +16,8 @@ pub(crate) fn to_device_sample<S: SizedSample + FromSample<f32>>(sample: f32) ->
     }
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod tests;

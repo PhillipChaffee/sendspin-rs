@@ -582,6 +582,9 @@ impl StartupCorrectionState {
     }
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod startup_correction_tests {
     use super::*;

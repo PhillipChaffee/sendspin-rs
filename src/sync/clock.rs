@@ -327,6 +327,9 @@ impl Default for ClockSync {
     }
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod tests {
     use super::*;

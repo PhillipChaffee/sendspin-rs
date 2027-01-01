@@ -173,3 +173,21 @@ fn test_zero_rtt_discarded() {
     assert_eq!(sync.rtt_micros(), None);
     assert!(!sync.is_synchronized());
 }
+
+#[test]
+fn converts_on_a_client_up_for_ten_hours() {
+    let mut sync = ClockSync::new(Arc::new(DefaultClock::new()));
+    // The server is ten days up, and its clock runs 20 ppm fast against the client's.
+    let start = 36_000_000_000;
+    let server_at = |client: i64| 864_000_000_000 + client + (client - start) / 50_000;
+    for i in 0..300 {
+        let sent = start + i * 1_000_000;
+        let received = server_at(sent + 50);
+        assert!(sync.update(sent, received, received, sent + 100));
+    }
+    let now = start + 301_000_000;
+    let server = sync.client_to_server_micros(now).unwrap();
+    let client = sync.server_to_client_micros(server_at(now)).unwrap();
+    assert!((server - server_at(now)).abs() <= 1, "{server}");
+    assert!((client - now).abs() <= 1, "{client}");
+}
